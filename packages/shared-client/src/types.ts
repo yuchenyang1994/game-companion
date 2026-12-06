@@ -53,6 +53,8 @@ export interface InputMetrics {
   events_per_sec: number;
   idle_secs: number;
   status_hint: string;
+  privileged_helper_active?: boolean;
+  portal_shortcut_trigger?: string | null;
   window_summary?: InputWindowSummary | null;
 }
 
@@ -209,6 +211,8 @@ export type UiCommand =
   | { type: "set_vad_enabled"; enabled: boolean }
   | { type: "update_ptt_config"; ptt: PttConfig }
   | { type: "start_hotkey_capture"; target: "keyboard" | "gamepad" }
+  | { type: "bind_wayland_shortcut" }
+  | { type: "set_privileged_input_enabled"; enabled: boolean }
   | { type: "switch_game"; game_id: string }
   | { type: "send_text_message"; text: string }
   | { type: "trigger_observation" }

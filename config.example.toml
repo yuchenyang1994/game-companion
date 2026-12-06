@@ -62,6 +62,8 @@ keep_recent_image_turns = 1
 max_messages_before_compact = 16
 
 [providers.search]
-# "disabled" | "searxng" | "tavily" | "brave"
+# "disabled" | "tavily" | "searxng" | "brave" | "bocha"
 kind = "disabled"
+# SearXNG 填自建地址如 "http://nas.local:8080"；Tavily/Brave/Bocha 留空走官方地址
 # base_url = "http://nas.local:8080"
+# api_key_env = "TAVILY_API_KEY"

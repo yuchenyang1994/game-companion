@@ -34,8 +34,11 @@ interface CompanionStore {
   setVadEnabled: (enabled: boolean) => void;
   updatePttConfig: (ptt: PttConfig) => void;
   startHotkeyCapture: (target: "keyboard" | "gamepad") => void;
+  bindWaylandShortcut: () => void;
+  setPrivilegedInputEnabled: (enabled: boolean) => void;
   switchGame: (gameId: string) => void;
   createGame: (id: string, notes?: string) => Promise<void>;
+  deleteGame: (id: string) => Promise<void>;
   saveProviders: (payload: ProvidersUpdatePayload) => Promise<void>;
 }
 
@@ -207,6 +210,14 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
     }, 6500);
   },
 
+  bindWaylandShortcut: () => {
+    get().client?.send({ type: "bind_wayland_shortcut" });
+  },
+
+  setPrivilegedInputEnabled: (enabled) => {
+    get().client?.send({ type: "set_privileged_input_enabled", enabled });
+  },
+
   switchGame: (gameId) => {
     get().client?.send({ type: "switch_game", game_id: gameId });
   },
@@ -216,6 +227,12 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
     if (!client) return;
     await client.upsertGame(id, notes);
     client.send({ type: "switch_game", game_id: id });
+  },
+
+  deleteGame: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    await client.deleteGame(id);
   },
 
   saveProviders: async (payload) => {

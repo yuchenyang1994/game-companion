@@ -19,7 +19,7 @@ impl InputMonitor for WindowsInputMonitorStub {
             events_per_sec: 0.0,
             idle_secs: 0.0,
             status_hint: "Windows RawInput/XInput 适配器尚未接入，当前降级为纯视觉".to_string(),
-            window_summary: None,
+            ..InputMetrics::default()
         }
     }
 

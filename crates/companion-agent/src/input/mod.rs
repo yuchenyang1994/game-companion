@@ -12,6 +12,10 @@ pub trait InputMonitor: Send + Sync {
     fn snapshot(&self) -> InputMetrics;
     fn update_ptt_config(&self, ptt: PttConfig);
     fn start_hotkey_capture(&self, target: String);
+    /// 调起桌面原生零权限全局快捷键绑定（如 Linux Wayland XDG GlobalShortcuts Portal）
+    fn bind_portal_shortcut(&self) {}
+    /// 启停按需临时授权的键鼠节奏统计辅助进程（如 Linux Polkit/pkexec 只读 helper）
+    fn set_privileged_helper_enabled(&self, _enabled: bool) {}
 }
 
 pub fn start_input_monitor(
@@ -59,7 +63,7 @@ impl InputMonitor for DisabledInputMonitor {
             events_per_sec: 0.0,
             idle_secs: 0.0,
             status_hint: self.hint.clone(),
-            window_summary: None,
+            ..InputMetrics::default()
         }
     }
 

@@ -335,6 +335,20 @@ async fn handle_server_cmd(
             tracing::info!(%target, "agent entered 6s hotkey capture mode");
             input_monitor.start_hotkey_capture(target);
         }
+        ServerToAgent::BindWaylandShortcut => {
+            tracing::info!("agent requesting Wayland GlobalShortcuts portal bind");
+            input_monitor.bind_portal_shortcut();
+        }
+        ServerToAgent::SetPrivilegedInputEnabled { enabled } => {
+            tracing::info!(enabled, "agent toggling Polkit privileged input helper");
+            input_monitor.set_privileged_helper_enabled(enabled);
+            let metrics = {
+                let mut guard = shared.lock().unwrap();
+                guard.metrics.input = input_monitor.snapshot();
+                guard.metrics.clone()
+            };
+            let _ = out_tx.send(AgentToServer::VisionStatus { metrics }).await;
+        }
     }
 }
 

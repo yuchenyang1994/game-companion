@@ -35,6 +35,51 @@ impl PttController {
         self.capture_target = Some((target, now + Duration::from_secs(6)));
     }
 
+    pub fn config(&self) -> &PttConfig {
+        &self.config
+    }
+
+    pub fn is_capturing(&self, now: Instant) -> bool {
+        self.capture_target
+            .as_ref()
+            .is_some_and(|(_, deadline)| now <= *deadline)
+    }
+
+    /// 处理来自 Wayland GlobalShortcuts Portal 的零权限全局快捷键激活/释放事件
+    pub fn on_portal_shortcut_event(&mut self, pressed: bool, label: String) -> Option<PttAction> {
+        if !self.config.enabled {
+            return None;
+        }
+        match self.config.mode {
+            PttMode::Hold => {
+                if pressed && !self.active {
+                    self.active = true;
+                    return Some(PttAction::StateChanged {
+                        active: true,
+                        trigger_label: label,
+                    });
+                }
+                if !pressed && self.active {
+                    self.active = false;
+                    return Some(PttAction::StateChanged {
+                        active: false,
+                        trigger_label: label,
+                    });
+                }
+            }
+            PttMode::Toggle => {
+                if pressed {
+                    self.active = !self.active;
+                    return Some(PttAction::StateChanged {
+                        active: self.active,
+                        trigger_label: label,
+                    });
+                }
+            }
+        }
+        None
+    }
+
     /// 处理一次按键按下(pressed=true)或松开(pressed=false)
     pub fn on_linux_key_event(
         &mut self,

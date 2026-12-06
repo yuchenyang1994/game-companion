@@ -96,6 +96,10 @@ pub struct InputMetrics {
     pub events_per_sec: f32,
     pub idle_secs: f32,
     pub status_hint: String,
+    #[serde(default)]
+    pub privileged_helper_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portal_shortcut_trigger: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_summary: Option<InputWindowSummary>,
 }
@@ -218,6 +222,12 @@ pub enum ServerToAgent {
         /// "keyboard" | "gamepad"
         target: String,
     },
+    /// 调起 Linux Wayland XDG Desktop Portal GlobalShortcuts 原生快捷键绑定窗（零权限）
+    BindWaylandShortcut,
+    /// 按需启停 Linux Polkit(pkexec) 临时只读键鼠统计辅助进程（免加 input 组、免注销）
+    SetPrivilegedInputEnabled {
+        enabled: bool,
+    },
 }
 
 /// UI (Tauri / Web / Decky) -> Server over WebSocket
@@ -230,6 +240,8 @@ pub enum UiCommand {
     SetVadEnabled { enabled: bool },
     UpdatePttConfig { ptt: PttConfig },
     StartHotkeyCapture { target: String },
+    BindWaylandShortcut,
+    SetPrivilegedInputEnabled { enabled: bool },
     SwitchGame { game_id: String },
     SendTextMessage { text: String },
     TriggerObservation,

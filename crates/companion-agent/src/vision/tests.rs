@@ -139,8 +139,7 @@ fn fusion_fsm_distinguishes_combat_cutscene_drop_and_afk() {
         device_count: 1,
         events_per_sec: 0.0,
         idle_secs: 5.0,
-        status_hint: String::new(),
-        window_summary: None,
+        ..InputMetrics::default()
     };
     for i in 0..5 {
         let (_, trigger) = fsm.tick(t0 + Duration::from_millis(i * 500), &high_motion, &zero_input);
@@ -154,8 +153,7 @@ fn fusion_fsm_distinguishes_combat_cutscene_drop_and_afk() {
         device_count: 1,
         events_per_sec: 5.5,
         idle_secs: 0.1,
-        status_hint: String::new(),
-        window_summary: None,
+        ..InputMetrics::default()
     };
     for i in 5..10 {
         let (_, trigger) = fsm.tick(t0 + Duration::from_millis(i * 500), &high_motion, &high_input);
@@ -175,8 +173,7 @@ fn fusion_fsm_distinguishes_combat_cutscene_drop_and_afk() {
         device_count: 1,
         events_per_sec: 0.0,
         idle_secs: 120.0,
-        status_hint: String::new(),
-        window_summary: None,
+        ..InputMetrics::default()
     };
     let (_, trigger_afk) = fsm.tick(t0 + Duration::from_secs(200), &low_motion, &afk_input);
     assert_eq!(fsm.pace_state, LocalPaceState::Afk);

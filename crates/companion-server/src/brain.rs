@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::proactive::{ProactiveGateState, parse_proactive_decision};
 use crate::providers::audio_codec::{decode_pcm16_b64, encode_pcm16_b64};
-use crate::providers::search::{DisabledSearchProvider, SearchProvider};
+use crate::providers::search::{SearchProvider, build_search_provider};
 use crate::providers::sentence::SentenceSplitter;
 use crate::providers::stt::{SttProvider, build_stt_provider};
 use crate::providers::tts::{TtsProvider, build_tts_provider};
@@ -49,7 +49,7 @@ pub struct BrainContext {
     pub agent_tx: broadcast::Sender<ServerToAgent>,
     pub stt: RwLock<Arc<dyn SttProvider>>,
     pub tts: RwLock<Arc<dyn TtsProvider>>,
-    pub search: Arc<dyn SearchProvider>,
+    pub search: Arc<RwLock<Arc<dyn SearchProvider>>>,
     pub frame_requester: FrameRequester,
     llm_runtime: RwLock<(ModelEndpoint, Arc<dyn LlmClient>)>,
     proactive_gate: Mutex<ProactiveGateState>,
@@ -127,6 +127,7 @@ impl BrainContext {
         let (agent_cfg, llm) = build_agent_runtime(&config.providers.vlm);
         let stt_provider = build_stt_provider(&config.providers.stt);
         let tts_provider = build_tts_provider(&config.providers.tts);
+        let search_provider = Arc::new(RwLock::new(build_search_provider(&config.providers.search)));
         let endpoint_clone = agent_cfg.endpoint.clone();
         let llm_clone = Arc::clone(&llm);
         let tools = build_default_registry(
@@ -134,6 +135,7 @@ impl BrainContext {
             store.clone(),
             switch_tx,
             frame_requester.clone(),
+            Arc::clone(&search_provider),
         );
         let mut agent_session = AgentSession::new(agent_cfg, llm, tools);
         agent_session.restore_context(active_llm_messages, active_summaries.into_memory_store());
@@ -147,7 +149,7 @@ impl BrainContext {
             agent_tx,
             stt: RwLock::new(stt_provider),
             tts: RwLock::new(tts_provider),
-            search: Arc::new(DisabledSearchProvider),
+            search: search_provider,
             frame_requester,
             llm_runtime: RwLock::new((endpoint_clone, llm_clone)),
             proactive_gate: Mutex::new(ProactiveGateState::default()),
@@ -201,9 +203,11 @@ impl BrainContext {
         let (agent_cfg, llm) = build_agent_runtime(&merged.vlm);
         let new_stt = build_stt_provider(&merged.stt);
         let new_tts = build_tts_provider(&merged.tts);
+        let new_search = build_search_provider(&merged.search);
         {
             *self.stt.write().await = new_stt;
             *self.tts.write().await = new_tts;
+            *self.search.write().await = new_search;
         }
         {
             let mut rt = self.llm_runtime.write().await;
@@ -526,6 +530,14 @@ impl BrainContext {
                 let _ = self
                     .agent_tx
                     .send(ServerToAgent::StartHotkeyCapture { target });
+            }
+            UiCommand::BindWaylandShortcut => {
+                let _ = self.agent_tx.send(ServerToAgent::BindWaylandShortcut);
+            }
+            UiCommand::SetPrivilegedInputEnabled { enabled } => {
+                let _ = self
+                    .agent_tx
+                    .send(ServerToAgent::SetPrivilegedInputEnabled { enabled });
             }
             UiCommand::SwitchGame { game_id } => {
                 if let Err(err) = self.switch_active_game(&game_id, None).await {

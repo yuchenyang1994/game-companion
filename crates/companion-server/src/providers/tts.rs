@@ -240,7 +240,6 @@ mod local_sherpa {
                 bail!("missing tokens.txt in {}", dir.display());
             }
             let lexicon = dir.join("lexicon.txt");
-            let data_dir = dir.join("espeak-ng-data");
             let dict_dir = dir.join("dict");
 
             let mut model_cfg = OfflineTtsModelConfig {
@@ -257,13 +256,12 @@ mod local_sherpa {
                     model: Some(path_str(&model)),
                     voices: Some(path_str(&voices_bin)),
                     tokens: Some(path_str(&tokens)),
-                    data_dir: data_dir.is_dir().then(|| path_str(&data_dir)),
                     dict_dir: dict_dir.is_dir().then(|| path_str(&dict_dir)),
                     lexicon: lexicon.is_file().then(|| path_str(&lexicon)),
                     ..OfflineTtsKokoroModelConfig::default()
                 };
             } else if let Some(vocoder) = find_matching_file(&dir, "vocos", ".onnx") {
-                // Matcha-TTS (如 matcha-icefall-zh-en) 布局
+                // Matcha-TTS (如 matcha-icefall-zh-en) 布局（sherpa-onnx v2 已弃用 data_dir）
                 let acoustic = find_matching_file(&dir, "model-steps", ".onnx")
                     .or_else(|| find_matching_file(&dir, "acoustic", ".onnx"))
                     .context("missing matcha acoustic onnx file")?;
@@ -272,7 +270,6 @@ mod local_sherpa {
                     vocoder: Some(path_str(&vocoder)),
                     lexicon: lexicon.is_file().then(|| path_str(&lexicon)),
                     tokens: Some(path_str(&tokens)),
-                    data_dir: data_dir.is_dir().then(|| path_str(&data_dir)),
                     dict_dir: dict_dir.is_dir().then(|| path_str(&dict_dir)),
                     ..OfflineTtsMatchaModelConfig::default()
                 };
@@ -283,14 +280,15 @@ mod local_sherpa {
                     model: Some(path_str(&model)),
                     lexicon: lexicon.is_file().then(|| path_str(&lexicon)),
                     tokens: Some(path_str(&tokens)),
-                    data_dir: data_dir.is_dir().then(|| path_str(&data_dir)),
                     dict_dir: dict_dir.is_dir().then(|| path_str(&dict_dir)),
                     ..OfflineTtsVitsModelConfig::default()
                 };
             }
 
+            let rule_fsts = collect_rule_fsts(&dir);
             let tts_cfg = OfflineTtsConfig {
                 model: model_cfg,
+                rule_fsts,
                 ..OfflineTtsConfig::default()
             };
             let tts = OfflineTts::create(&tts_cfg)
@@ -315,7 +313,8 @@ mod local_sherpa {
         }
 
         async fn synthesize(&self, text: &str) -> Result<TtsAudio> {
-            let trimmed = text.trim();
+            let normalized = normalize_tts_text(text);
+            let trimmed = normalized.trim();
             if trimmed.is_empty() {
                 return Ok(TtsAudio {
                     sample_rate: 16_000,
@@ -371,5 +370,55 @@ mod local_sherpa {
             }
         }
         None
+    }
+
+    fn collect_rule_fsts(dir: &Path) -> Option<String> {
+        let mut fsts = Vec::new();
+        for name in ["phone-zh.fst", "date-zh.fst", "number-zh.fst", "new_heteronym.fst"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                fsts.push(path_str(&p));
+            }
+        }
+        if fsts.is_empty() {
+            None
+        } else {
+            Some(fsts.join(","))
+        }
+    }
+
+    /// 预处理口语文本：去除 Markdown 符号、将 "20%" 转为 "百分之20"，避免 sherpa-onnx 词典 OOV 跳过
+    fn normalize_tts_text(input: &str) -> String {
+        let chars: Vec<char> = input.chars().collect();
+        let mut out = String::with_capacity(input.len() + 16);
+        let mut i = 0;
+        while i < chars.len() {
+            let ch = chars[i];
+            if matches!(ch, '*' | '#' | '`' | '~' | '_') {
+                i += 1;
+                continue;
+            }
+            if ch.is_ascii_digit() {
+                let start = i;
+                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                    i += 1;
+                }
+                if i < chars.len() && (chars[i] == '%' || chars[i] == '％') {
+                    out.push_str("百分之");
+                    for &d in &chars[start..i] {
+                        out.push(d);
+                    }
+                    i += 1;
+                    continue;
+                }
+                for &d in &chars[start..i] {
+                    out.push(d);
+                }
+                continue;
+            }
+            out.push(ch);
+            i += 1;
+        }
+        out
     }
 }

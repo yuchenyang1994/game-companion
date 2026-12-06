@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::providers::search::{SearchProvider, fetch_guide_webpage};
+
 #[derive(Debug, Clone)]
 pub struct SwitchGameRequest {
     pub game_id: String,
@@ -426,11 +428,183 @@ impl AgentTool for ReadHistoryLogsTool {
     }
 }
 
+/// 联网检索游戏攻略（自动附带当前游戏名称，支持 Tavily / SearXNG / Brave / 博查 Bocha 热切换）
+pub struct SearchGameGuideTool {
+    state: Arc<RwLock<CompanionState>>,
+    search: Arc<RwLock<Arc<dyn SearchProvider>>>,
+}
+
+#[async_trait]
+impl AgentTool for SearchGameGuideTool {
+    fn name(&self) -> &str {
+        "search_game_guide"
+    }
+
+    fn description(&self) -> &str {
+        "联网搜索游戏攻略、Boss 机制、解谜提示、支线位置或配装资料。仅在玩家主动询问攻略或明显卡关需要核实时调用；优先给方向性提示、避免剧透后续剧情。"
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "精准搜索词（如 Boss 名/关卡名/道具名/谜题关键词）"
+                },
+                "include_game_name": {
+                    "type": "boolean",
+                    "description": "是否自动拼接当前游戏名（默认 true，防搜串游戏）"
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": "返回结果条数（1-8，默认 5）"
+                }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+        let raw_query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("missing 'query'"))?;
+        let include_game = args
+            .get("include_game_name")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let max_results = args
+            .get("max_results")
+            .and_then(Value::as_u64)
+            .unwrap_or(5)
+            .clamp(1, 8) as usize;
+
+        let provider = self.search.read().await.clone();
+        if !provider.is_configured() {
+            return Ok(ToolOutput::ok_with_summary(
+                format!(
+                    "当前未启用联网攻略搜索（provider={}）。请直接如实告知玩家未开启联网搜索，不要编造攻略，并提示可在右上角设置中开启 Tavily / SearXNG / Brave / Bocha。",
+                    provider.name()
+                ),
+                "攻略搜索未开启",
+            ));
+        }
+
+        let final_query = if include_game {
+            let game = self.state.read().await.active_game.clone();
+            let game_name = game.effective_name();
+            if game.id != companion_protocol::DEFAULT_GAME_ID
+                && !raw_query
+                    .to_ascii_lowercase()
+                    .contains(&game_name.to_ascii_lowercase())
+            {
+                format!("{game_name} {raw_query}")
+            } else {
+                raw_query.to_string()
+            }
+        } else {
+            raw_query.to_string()
+        };
+
+        let snippets = provider.search(&final_query, max_results).await?;
+        if snippets.is_empty() {
+            return Ok(ToolOutput::ok_with_summary(
+                format!("使用 {} 搜索「{}」未找到相关攻略，请换关键词重试或如实说明。", provider.name(), final_query),
+                format!("{} 无结果", provider.name()),
+            ));
+        }
+
+        let mut lines = Vec::with_capacity(snippets.len() + 2);
+        lines.push(format!(
+            "[攻略搜索({}) 查询: {}]",
+            provider.name(),
+            final_query
+        ));
+        for (idx, item) in snippets.iter().enumerate() {
+            if item.url.is_empty() {
+                lines.push(format!("{}. {}\n   {}", idx + 1, item.title, item.content));
+            } else {
+                lines.push(format!(
+                    "{}. {}\n   URL: {}\n   {}",
+                    idx + 1,
+                    item.title,
+                    item.url,
+                    item.content
+                ));
+            }
+        }
+        lines.push("提示：回答时请用简短口语先给方向性思路（不剧透后续剧情）；若摘要不够详细，可调用 read_guide_page 读取其中一条 URL 正文。".to_string());
+
+        Ok(ToolOutput::ok_with_summary(
+            lines.join("\n"),
+            format!("{} 搜到 {} 条攻略", provider.name(), snippets.len()),
+        ))
+    }
+}
+
+/// 按需读取某条攻略搜索结果的网页正文（仅在摘要不足以回答细节时使用）
+pub struct ReadGuidePageTool;
+
+#[async_trait]
+impl AgentTool for ReadGuidePageTool {
+    fn name(&self) -> &str {
+        "read_guide_page"
+    }
+
+    fn description(&self) -> &str {
+        "抓取并清洗指定攻略网页的正文纯文本（用于 search_game_guide 返回的摘要不够详细、需要核对具体解谜步骤或配装细节时）。"
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "公开可访问的 http/https 攻略网页 URL"
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "description": "最大返回字符数（400-6000，默认 3200）"
+                }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+        let url = args
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("missing 'url'"))?;
+        let max_chars = args
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .unwrap_or(3200)
+            .clamp(400, 6000) as usize;
+
+        let text = fetch_guide_webpage(url, max_chars).await?;
+        let char_count = text.chars().count();
+        Ok(ToolOutput::ok_with_summary(
+            format!("[网页正文: {url}]\n{text}"),
+            format!("已读取攻略正文 ({char_count} 字)"),
+        ))
+    }
+}
+
 pub fn build_default_registry(
     state: Arc<RwLock<CompanionState>>,
     store: SqliteStore,
     switch_tx: mpsc::UnboundedSender<SwitchGameRequest>,
     frame_requester: FrameRequester,
+    search: Arc<RwLock<Arc<dyn SearchProvider>>>,
 ) -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     registry.register(InspectScreenRegionTool {
@@ -448,6 +622,11 @@ pub fn build_default_registry(
         state: state.clone(),
         store: store.clone(),
     });
-    registry.register(ReadHistoryLogsTool { state, store });
+    registry.register(ReadHistoryLogsTool {
+        state: state.clone(),
+        store,
+    });
+    registry.register(SearchGameGuideTool { state, search });
+    registry.register(ReadGuidePageTool);
     registry
 }
