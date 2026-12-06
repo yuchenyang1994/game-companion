@@ -127,10 +127,16 @@ impl CloudOpenAiTtsProvider {
             .unwrap_or("alloy")
             .to_string();
         let model = cfg
-            .model_dir
+            .cloud_model
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains('/'))
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                cfg.model_dir
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with('~') && !s.starts_with('/'))
+            })
             .unwrap_or("tts-1")
             .to_string();
 

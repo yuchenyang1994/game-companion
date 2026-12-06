@@ -1,11 +1,16 @@
 import { FormEvent, useEffect, useState } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
+  Cloud,
   Cpu,
+  Download,
   ExternalLink,
   Gamepad2,
   Globe,
+  HardDrive,
   Keyboard,
+  Loader2,
   Mic,
   PictureInPicture2,
   RefreshCw,
@@ -14,7 +19,10 @@ import {
   Trash2,
   Volume2,
 } from "lucide-react";
-import { useCompanionStore } from "@game-companion/shared-client";
+import {
+  useCompanionStore,
+  type LocalModelInfo,
+} from "@game-companion/shared-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,10 +43,176 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { GAMEPAD_PRESETS, KEYBOARD_PRESETS } from "@/lib/constants";
+import {
+  GAMEPAD_PRESETS,
+  KEYBOARD_PRESETS,
+  VLM_PROVIDER_PRESETS,
+  inferVlmProviderId,
+} from "@/lib/constants";
 import { isTauriDesktop } from "@/tauriBridge";
 
 const UNBOUND_SENTINEL = "__none__";
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function VoiceModeSwitcher({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const normalized =
+    value === "cloud_openai_compat" || value === "disabled"
+      ? value
+      : "local_sherpa";
+  const options = [
+    { id: "local_sherpa", label: "本地模型", icon: HardDrive },
+    { id: "cloud_openai_compat", label: "云端 API", icon: Cloud },
+    { id: "disabled", label: "关闭", icon: null },
+  ] as const;
+
+  return (
+    <div className="inline-flex shrink-0 rounded-lg border border-border bg-background p-0.5">
+      {options.map((opt) => {
+        const active = normalized === opt.id;
+        const Icon = opt.icon;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => onChange(opt.id)}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
+              active
+                ? "bg-primary/20 text-indigo-200 shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {Icon && <Icon className="h-3 w-3" />}
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function LocalModelCard({
+  model,
+  onDownload,
+  onDelete,
+}: {
+  model: LocalModelInfo;
+  onDownload: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const busy = model.status === "downloading" || model.status === "extracting";
+  const ready = model.status === "ready";
+  const failed = model.status === "error";
+
+  return (
+    <div className="rounded-lg border border-border bg-background/60 p-3.5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-foreground">
+              {model.name}
+            </span>
+            <Badge variant="outline" className="font-mono text-[10px]">
+              {model.size_hint}
+            </Badge>
+            {ready && <Badge variant="success">已就绪</Badge>}
+            {model.status === "not_downloaded" && (
+              <Badge variant="warning">未下载</Badge>
+            )}
+            {busy && (
+              <Badge variant="info">
+                {model.status === "extracting"
+                  ? "解压中..."
+                  : `下载中 ${Math.round(model.progress)}%`}
+              </Badge>
+            )}
+            {failed && <Badge variant="destructive">下载失败</Badge>}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {model.description}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {ready ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground hover:text-destructive"
+              onClick={() => onDelete(model.id)}
+              title="删除本地模型文件"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              删除
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant={failed ? "outline" : "default"}
+              disabled={busy}
+              onClick={() => onDownload(model.id)}
+            >
+              {busy ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {model.status === "extracting" ? "解压中" : "下载中"}
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5" />
+                  {failed ? "重试下载" : "下载模型"}
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {busy && (
+        <div className="space-y-1">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className="h-full rounded-full bg-primary transition-all duration-300"
+              style={{ width: `${Math.max(4, Math.min(100, model.progress))}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>{model.stage ?? "正在下载..."}</span>
+            <span className="font-mono">
+              {model.total_bytes
+                ? `${formatMb(model.downloaded_bytes)} / ${formatMb(model.total_bytes)}`
+                : `${Math.round(model.progress)}%`}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {failed && model.error && (
+        <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-red-300">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="break-all">{model.error}</span>
+        </div>
+      )}
+
+      {!model.local_runtime_enabled && (
+        <p className="text-[11px] text-amber-300/90">
+          提示：当前二进制未编译 local-sherpa 特性，请使用{" "}
+          <span className="font-mono">--features local-sherpa</span> 启动或切换至云端 API。
+        </p>
+      )}
+    </div>
+  );
+}
 
 interface SettingsPageProps {
   initialTab?: string;
@@ -60,6 +234,7 @@ export function SettingsPage({
     connected,
     state,
     config,
+    models,
     capturingHotkeyTarget,
     connect,
     setVadEnabled,
@@ -68,6 +243,9 @@ export function SettingsPage({
     bindWaylandShortcut,
     setPrivilegedInputEnabled,
     saveProviders,
+    fetchModels,
+    downloadModel,
+    deleteModel,
   } = useCompanionStore();
 
   const [tab, setTab] = useState(initialTab);
@@ -76,6 +254,8 @@ export function SettingsPage({
   }, [initialTab]);
 
   // Providers 表单状态
+  const [vlmProvider, setVlmProvider] = useState("gemini");
+  const [vlmAdapter, setVlmAdapter] = useState<string | null>("gemini");
   const [vlmModel, setVlmModel] = useState("");
   const [vlmBaseUrl, setVlmBaseUrl] = useState("");
   const [vlmApiKey, setVlmApiKey] = useState("");
@@ -85,12 +265,12 @@ export function SettingsPage({
   const [searchApiKey, setSearchApiKey] = useState("");
 
   const [sttKind, setSttKind] = useState("local_sherpa");
-  const [sttModelOrDir, setSttModelOrDir] = useState("");
+  const [sttCloudModel, setSttCloudModel] = useState("");
   const [sttEndpoint, setSttEndpoint] = useState("");
   const [sttApiKey, setSttApiKey] = useState("");
 
   const [ttsKind, setTtsKind] = useState("local_sherpa");
-  const [ttsModelOrDir, setTtsModelOrDir] = useState("");
+  const [ttsCloudModel, setTtsCloudModel] = useState("");
   const [ttsEndpoint, setTtsEndpoint] = useState("");
   const [ttsVoice, setTtsVoice] = useState("");
   const [ttsApiKey, setTtsApiKey] = useState("");
@@ -101,18 +281,39 @@ export function SettingsPage({
 
   useEffect(() => {
     if (!config) return;
+    const inferredProvider = inferVlmProviderId(config.providers.vlm);
+    const matchedPreset = VLM_PROVIDER_PRESETS.find((p) => p.id === inferredProvider);
+    setVlmProvider(inferredProvider);
+    setVlmAdapter(config.providers.vlm.adapter ?? matchedPreset?.adapter ?? null);
     setVlmModel(config.providers.vlm.model);
     setVlmBaseUrl(config.providers.vlm.base_url ?? "");
     setSearchKind(config.providers.search.kind || "disabled");
     setSearchBaseUrl(config.providers.search.base_url ?? "");
     setSttKind(config.providers.stt.kind || "local_sherpa");
-    setSttModelOrDir(config.providers.stt.model_dir ?? "");
+    setSttCloudModel(config.providers.stt.cloud_model ?? "");
     setSttEndpoint(config.providers.stt.endpoint ?? "");
     setTtsKind(config.providers.tts.kind || "local_sherpa");
-    setTtsModelOrDir(config.providers.tts.model_dir ?? "");
+    setTtsCloudModel(config.providers.tts.cloud_model ?? "");
     setTtsEndpoint(config.providers.tts.endpoint ?? "");
     setTtsVoice(config.providers.tts.voice ?? "");
   }, [config]);
+
+  useEffect(() => {
+    if (connected && tab === "voice") {
+      fetchModels();
+    }
+  }, [connected, tab, fetchModels]);
+
+  const anyModelBusy = models.some(
+    (m) => m.status === "downloading" || m.status === "extracting"
+  );
+  useEffect(() => {
+    if (!connected || !anyModelBusy) return;
+    const timer = setInterval(() => {
+      fetchModels();
+    }, 800);
+    return () => clearInterval(timer);
+  }, [connected, anyModelBusy, fetchModels]);
 
   const handleSaveProviders = async (clearStoredKeys = false) => {
     if (!config) return;
@@ -122,7 +323,8 @@ export function SettingsPage({
       await saveProviders({
         stt: {
           kind: sttKind,
-          model_dir: sttModelOrDir.trim() ? sttModelOrDir.trim() : null,
+          model_dir: null,
+          cloud_model: sttCloudModel.trim() ? sttCloudModel.trim() : null,
           endpoint: sttEndpoint.trim() ? sttEndpoint.trim() : null,
           api_key_env: p.stt.api_key_env,
           api_key: clearStoredKeys ? "" : sttApiKey.trim() ? sttApiKey.trim() : undefined,
@@ -130,7 +332,8 @@ export function SettingsPage({
         },
         tts: {
           kind: ttsKind,
-          model_dir: ttsModelOrDir.trim() ? ttsModelOrDir.trim() : null,
+          model_dir: null,
+          cloud_model: ttsCloudModel.trim() ? ttsCloudModel.trim() : null,
           voice: ttsVoice.trim() ? ttsVoice.trim() : null,
           endpoint: ttsEndpoint.trim() ? ttsEndpoint.trim() : null,
           api_key_env: p.tts.api_key_env,
@@ -138,8 +341,9 @@ export function SettingsPage({
           num_threads: p.tts.num_threads,
         },
         vlm: {
+          provider: vlmProvider,
           model: vlmModel.trim() || p.vlm.model,
-          adapter: p.vlm.adapter,
+          adapter: vlmAdapter,
           base_url: vlmBaseUrl.trim() ? vlmBaseUrl.trim() : null,
           api_key_env: p.vlm.api_key_env,
           api_key: clearStoredKeys ? "" : vlmApiKey.trim() ? vlmApiKey.trim() : undefined,
@@ -165,6 +369,21 @@ export function SettingsPage({
       setTimeout(() => setSaveNotice(null), 2800);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const activeVlmPreset =
+    VLM_PROVIDER_PRESETS.find((p) => p.id === vlmProvider) ??
+    VLM_PROVIDER_PRESETS[0];
+
+  const handleSelectVlmProvider = (nextId: string) => {
+    const preset = VLM_PROVIDER_PRESETS.find((p) => p.id === nextId);
+    if (!preset) return;
+    setVlmProvider(preset.id);
+    setVlmAdapter(preset.adapter);
+    setVlmBaseUrl(preset.defaultBaseUrl);
+    if (preset.defaultModel) {
+      setVlmModel(preset.defaultModel);
     }
   };
 
@@ -261,52 +480,126 @@ export function SettingsPage({
           <TabsContent value="ai" className="space-y-4">
             <Card>
               <CardHeader>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <CardTitle>多模态视觉大模型（VLM）</CardTitle>
                     <CardDescription className="mt-1">
-                      基于 genai 原生支持 Gemini / DeepSeek / 通义千问 / Ollama 以及任意 OpenAI 兼容网关。
+                      选择常用供应商自动填充协议与端点，亦可随时自定义模型名或中转 Base URL。
                     </CardDescription>
                   </div>
-                  <Badge
-                    variant={config?.providers.vlm.api_key_status.has_key ? "success" : "warning"}
-                  >
-                    {config?.providers.vlm.api_key_status.has_key
-                      ? `${config.providers.vlm.api_key_status.masked} (${config.providers.vlm.api_key_status.source})`
-                      : "未配置 Key (Mock)"}
-                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline">{activeVlmPreset.protocolLabel}</Badge>
+                    <Badge
+                      variant={
+                        !activeVlmPreset.requiresApiKey ||
+                        config?.providers.vlm.api_key_status.has_key
+                          ? "success"
+                          : "warning"
+                      }
+                    >
+                      {!activeVlmPreset.requiresApiKey
+                        ? "本地免 Key"
+                        : config?.providers.vlm.api_key_status.has_key
+                        ? `${config.providers.vlm.api_key_status.masked} (${config.providers.vlm.api_key_status.source})`
+                        : "未配置 Key (Mock)"}
+                    </Badge>
+                  </div>
                 </div>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">模型名称</label>
-                  <Input
-                    value={vlmModel}
-                    onChange={(e) => setVlmModel(e.target.value)}
-                    placeholder="如 gemini-2.5-flash / ollama::qwen2.5vl:7b"
-                  />
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      模型供应商（Provider）
+                    </label>
+                    <Select
+                      value={vlmProvider}
+                      onValueChange={handleSelectVlmProvider}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="选择供应商" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {VLM_PROVIDER_PRESETS.map((preset) => (
+                          <SelectItem key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      模型名称（可自由输入或点选推荐）
+                    </label>
+                    <Input
+                      value={vlmModel}
+                      onChange={(e) => setVlmModel(e.target.value)}
+                      placeholder={
+                        activeVlmPreset.defaultModel || "输入模型 ID，如 gpt-4.1-mini"
+                      }
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    自定义 Base URL（可选）
-                  </label>
-                  <Input
-                    value={vlmBaseUrl}
-                    onChange={(e) => setVlmBaseUrl(e.target.value)}
-                    placeholder="如 https://openrouter.ai/api/v1/"
-                  />
+
+                {activeVlmPreset.suggestedModels.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-muted-foreground">推荐模型：</span>
+                    {activeVlmPreset.suggestedModels.map((modelId) => {
+                      const selected = vlmModel.trim() === modelId;
+                      return (
+                        <button
+                          key={modelId}
+                          type="button"
+                          onClick={() => setVlmModel(modelId)}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] cursor-pointer transition-colors ${
+                            selected
+                              ? "border-primary/60 bg-primary/20 text-indigo-200"
+                              : "border-border bg-background/60 text-muted-foreground hover:border-border/80 hover:text-foreground"
+                          }`}
+                        >
+                          {modelId}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      Base URL（可按国内 / 海外 / 代理微调）
+                    </label>
+                    <Input
+                      value={vlmBaseUrl}
+                      onChange={(e) => setVlmBaseUrl(e.target.value)}
+                      placeholder={activeVlmPreset.baseUrlPlaceholder}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      {activeVlmPreset.requiresApiKey
+                        ? "API Key（不修改请留空）"
+                        : "API Key（本地模型无需填写）"}
+                    </label>
+                    <Input
+                      type="password"
+                      disabled={!activeVlmPreset.requiresApiKey}
+                      value={vlmApiKey}
+                      onChange={(e) => setVlmApiKey(e.target.value)}
+                      placeholder={
+                        activeVlmPreset.requiresApiKey
+                          ? "输入新 Key（留空保持当前）"
+                          : "Ollama 本地运行无需 API Key"
+                      }
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    API Key（不修改请留空）
-                  </label>
-                  <Input
-                    type="password"
-                    value={vlmApiKey}
-                    onChange={(e) => setVlmApiKey(e.target.value)}
-                    placeholder="输入新 Key（留空保持当前）"
-                  />
-                </div>
+
+                <p className="text-[11px] text-muted-foreground">
+                  {activeVlmPreset.hint}
+                </p>
               </CardContent>
             </Card>
 
@@ -384,116 +677,171 @@ export function SettingsPage({
           <TabsContent value="voice" className="space-y-4">
             <Card>
               <CardHeader>
-                <CardTitle>语音识别（STT）</CardTitle>
-                <CardDescription>
-                  默认走本地 sherpa-onnx SenseVoice-Small int8（零云端费用 + 情绪识别），可随时热切云端 OpenAI 兼容 ASR。
-                </CardDescription>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle>语音识别（STT）</CardTitle>
+                    <CardDescription className="mt-1">
+                      {sttKind === "cloud_openai_compat"
+                        ? "使用云端 OpenAI 兼容语音转文字接口（如硅基流动 SenseVoice / Groq Whisper）。"
+                        : sttKind === "disabled"
+                        ? "已关闭语音识别，仅使用文字聊天。"
+                        : "本地离线语音识别（SenseVoice），零云端费用且带情绪标签，模型自动托管无需配置路径。"}
+                    </CardDescription>
+                  </div>
+                  <VoiceModeSwitcher value={sttKind} onChange={setSttKind} />
+                </div>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">识别引擎</label>
-                  <Select value={sttKind} onValueChange={setSttKind}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="local_sherpa">本地 sherpa-onnx (SenseVoice)</SelectItem>
-                      <SelectItem value="cloud_openai_compat">云端 OpenAI 兼容 ASR</SelectItem>
-                      <SelectItem value="disabled">关闭语音识别</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    {sttKind === "local_sherpa" ? "本地模型目录" : "云端模型名"}
-                  </label>
-                  <Input
-                    value={sttModelOrDir}
-                    onChange={(e) => setSttModelOrDir(e.target.value)}
-                    placeholder="~/.local/share/game-companion/models/sense-voice-int8"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    云端 Base URL（本地模式留空）
-                  </label>
-                  <Input
-                    value={sttEndpoint}
-                    onChange={(e) => setSttEndpoint(e.target.value)}
-                    placeholder="如 https://api.siliconflow.cn/v1"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    STT API Key（本地模式留空）
-                  </label>
-                  <Input
-                    type="password"
-                    value={sttApiKey}
-                    onChange={(e) => setSttApiKey(e.target.value)}
-                    placeholder={`当前来源: ${config?.providers.stt.api_key_status.source ?? "none"}`}
-                  />
-                </div>
+              <CardContent>
+                {sttKind === "cloud_openai_compat" ? (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">云端模型名</label>
+                      <Input
+                        value={sttCloudModel}
+                        onChange={(e) => setSttCloudModel(e.target.value)}
+                        placeholder="如 FunAudioLLM/SenseVoiceSmall"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">云端 Base URL</label>
+                      <Input
+                        value={sttEndpoint}
+                        onChange={(e) => setSttEndpoint(e.target.value)}
+                        placeholder="如 https://api.siliconflow.cn/v1"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">
+                        API Key（不改留空）
+                      </label>
+                      <Input
+                        type="password"
+                        value={sttApiKey}
+                        onChange={(e) => setSttApiKey(e.target.value)}
+                        placeholder={`当前来源: ${config?.providers.stt.api_key_status.source ?? "none"}`}
+                      />
+                    </div>
+                  </div>
+                ) : sttKind === "disabled" ? (
+                  <p className="text-xs text-muted-foreground">
+                    语音识别已关闭。如需随时连麦说话，请切换至「本地模型」或「云端 API」并点击保存。
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {models
+                      .filter((m) => m.kind === "stt")
+                      .map((model) => (
+                        <LocalModelCard
+                          key={model.id}
+                          model={model}
+                          onDownload={(id) => downloadModel(id)}
+                          onDelete={(id) => deleteModel(id)}
+                        />
+                      ))}
+                    {models.filter((m) => m.kind === "stt").length === 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        {connected ? "正在加载本地模型状态..." : "连接服务端后即可管理并一键下载本地模型。"}
+                      </p>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
-                <CardTitle>语音合成（TTS）</CardTitle>
-                <CardDescription>
-                  支持本地 sherpa-onnx（Matcha-TTS / Kokoro / VITS）按句流式合成与 &lt;10ms 打断，也可热切云端 TTS。
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">合成引擎</label>
-                  <Select value={ttsKind} onValueChange={setTtsKind}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="local_sherpa">本地 sherpa-onnx (Matcha / Kokoro)</SelectItem>
-                      <SelectItem value="cloud_openai_compat">云端 OpenAI 兼容 TTS</SelectItem>
-                      <SelectItem value="disabled">关闭语音播报（仅文字）</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    {ttsKind === "local_sherpa" ? "本地模型目录" : "云端模型名"}
-                  </label>
-                  <Input
-                    value={ttsModelOrDir}
-                    onChange={(e) => setTtsModelOrDir(e.target.value)}
-                    placeholder="~/.local/share/game-companion/models/matcha-icefall-zh-en"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">音色 / Speaker ID</label>
-                  <Input
-                    value={ttsVoice}
-                    onChange={(e) => setTtsVoice(e.target.value)}
-                    placeholder="本地填数字 ID 如 0；云端填 alloy 等"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    云端 Base URL / API Key
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      value={ttsEndpoint}
-                      onChange={(e) => setTtsEndpoint(e.target.value)}
-                      placeholder="云端 Endpoint"
-                    />
-                    <Input
-                      type="password"
-                      value={ttsApiKey}
-                      onChange={(e) => setTtsApiKey(e.target.value)}
-                      placeholder={`Key (${config?.providers.tts.api_key_status.source ?? "none"})`}
-                    />
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle>语音合成（TTS）</CardTitle>
+                    <CardDescription className="mt-1">
+                      {ttsKind === "cloud_openai_compat"
+                        ? "使用云端 OpenAI 兼容语音合成接口（/v1/audio/speech）。"
+                        : ttsKind === "disabled"
+                        ? "已关闭语音播报，仅展示文字与悬浮窗字幕。"
+                        : "本地离线流式语音合成（Matcha-TTS），支持 <10ms 打断，模型自动托管无需配置路径。"}
+                    </CardDescription>
                   </div>
+                  <VoiceModeSwitcher value={ttsKind} onChange={setTtsKind} />
                 </div>
+              </CardHeader>
+              <CardContent>
+                {ttsKind === "cloud_openai_compat" ? (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">云端模型名</label>
+                      <Input
+                        value={ttsCloudModel}
+                        onChange={(e) => setTtsCloudModel(e.target.value)}
+                        placeholder="如 tts-1 / FunAudioLLM/CosyVoice2-0.5B"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">音色（Voice）</label>
+                      <Input
+                        value={ttsVoice}
+                        onChange={(e) => setTtsVoice(e.target.value)}
+                        placeholder="如 alloy / alex"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">云端 Base URL</label>
+                      <Input
+                        value={ttsEndpoint}
+                        onChange={(e) => setTtsEndpoint(e.target.value)}
+                        placeholder="如 https://api.openai.com/v1"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground">
+                        API Key（不改留空）
+                      </label>
+                      <Input
+                        type="password"
+                        value={ttsApiKey}
+                        onChange={(e) => setTtsApiKey(e.target.value)}
+                        placeholder={`当前来源: ${config?.providers.tts.api_key_status.source ?? "none"}`}
+                      />
+                    </div>
+                  </div>
+                ) : ttsKind === "disabled" ? (
+                  <p className="text-xs text-muted-foreground">
+                    语音播报已关闭，AI 回复将仅以文字和透明悬浮窗字幕形式展示。
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {models
+                      .filter((m) => m.kind === "tts")
+                      .map((model) => (
+                        <LocalModelCard
+                          key={model.id}
+                          model={model}
+                          onDownload={(id) => downloadModel(id)}
+                          onDelete={(id) => deleteModel(id)}
+                        />
+                      ))}
+                    {models.filter((m) => m.kind === "tts").length === 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        {connected ? "正在加载本地模型状态..." : "连接服务端后即可管理并一键下载本地模型。"}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-background/40 px-3.5 py-2.5">
+                      <div>
+                        <div className="text-xs font-medium text-foreground">
+                          本地音色编号（Speaker ID）
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          单音色模型留空默认 0；多音色模型可填数字编号。
+                        </p>
+                      </div>
+                      <Input
+                        value={ttsVoice}
+                        onChange={(e) => setTtsVoice(e.target.value)}
+                        placeholder="0"
+                        className="w-24 text-center font-mono"
+                      />
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -647,6 +995,11 @@ export function SettingsPage({
                           {capturingHotkeyTarget === "keyboard" ? "请按键..." : "录制"}
                         </Button>
                       </div>
+                      {!state?.vision?.input.privileged_helper_active && (
+                        <p className="text-[11px] text-amber-300/80">
+                          录制或全局触发鼠标侧键 / 键盘 evdev 需先开启下方「临时键鼠授权」。
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">

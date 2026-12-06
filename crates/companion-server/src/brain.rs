@@ -21,6 +21,7 @@ use tokio::sync::{Mutex, RwLock, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::models::ModelManager;
 use crate::proactive::{ProactiveGateState, parse_proactive_decision};
 use crate::providers::audio_codec::{decode_pcm16_b64, encode_pcm16_b64};
 use crate::providers::search::{SearchProvider, build_search_provider};
@@ -43,6 +44,7 @@ struct PersistedPrefs {
 
 pub struct BrainContext {
     pub store: SqliteStore,
+    pub models: Arc<ModelManager>,
     pub config: RwLock<AppConfig>,
     pub state: Arc<RwLock<CompanionState>>,
     pub ui_tx: broadcast::Sender<UiEvent>,
@@ -68,10 +70,41 @@ impl BrainContext {
         paths.ensure_dirs()?;
         tracing::info!(db_path = %paths.db_path.display(), "opening sqlite database");
         let store = SqliteStore::open(&paths.db_path)?;
+        let models = Arc::new(ModelManager::new(paths.models_dir.clone()));
 
         // 从 SQLite 恢复用户在 UI 持久化过的 Provider 设置（含 API Key）
         if let Some(saved_providers) = store.get_setting_json::<ProvidersConfig>(SETTING_PROVIDERS)? {
             config.providers = saved_providers;
+        }
+        if config
+            .providers
+            .stt
+            .model_dir
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+        {
+            config.providers.stt.model_dir = Some(
+                models
+                    .default_dir_for_kind("stt")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+        if config
+            .providers
+            .tts
+            .model_dir
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+        {
+            config.providers.tts.model_dir = Some(
+                models
+                    .default_dir_for_kind("tts")
+                    .to_string_lossy()
+                    .to_string(),
+            );
         }
         if let Some(saved_ptt) = store.get_setting_json::<PttConfig>(SETTING_PTT)? {
             config.agent.ptt = saved_ptt;
@@ -143,6 +176,7 @@ impl BrainContext {
 
         Ok(Arc::new(Self {
             store,
+            models,
             config: RwLock::new(config),
             state,
             ui_tx,
@@ -194,6 +228,38 @@ impl BrainContext {
                 cfg.providers.search.api_key.clone(),
                 incoming.search.api_key,
             );
+            if incoming
+                .stt
+                .model_dir
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                incoming.stt.model_dir = cfg.providers.stt.model_dir.clone().or_else(|| {
+                    Some(
+                        self.models
+                            .default_dir_for_kind("stt")
+                            .to_string_lossy()
+                            .to_string(),
+                    )
+                });
+            }
+            if incoming
+                .tts
+                .model_dir
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                incoming.tts.model_dir = cfg.providers.tts.model_dir.clone().or_else(|| {
+                    Some(
+                        self.models
+                            .default_dir_for_kind("tts")
+                            .to_string_lossy()
+                            .to_string(),
+                    )
+                });
+            }
             cfg.providers = incoming;
             cfg.providers.clone()
         };
@@ -221,6 +287,34 @@ impl BrainContext {
         }
 
         Ok(self.config.read().await.redacted().providers)
+    }
+
+    /// 本地模型下载完成或删除后，立即热重载对应的 STT / TTS Provider
+    pub async fn reload_local_voice_provider(&self, kind: &str, model_dir: Option<std::path::PathBuf>) {
+        let providers = {
+            let mut cfg = self.config.write().await;
+            if let Some(dir) = model_dir {
+                let dir_str = dir.to_string_lossy().to_string();
+                match kind {
+                    "stt" => cfg.providers.stt.model_dir = Some(dir_str),
+                    "tts" => cfg.providers.tts.model_dir = Some(dir_str),
+                    _ => {}
+                }
+            }
+            cfg.providers.clone()
+        };
+        let _ = self.store.set_setting_json(SETTING_PROVIDERS, &providers);
+        match kind {
+            "stt" => {
+                let new_stt = build_stt_provider(&providers.stt);
+                *self.stt.write().await = new_stt;
+            }
+            "tts" => {
+                let new_tts = build_tts_provider(&providers.tts);
+                *self.tts.write().await = new_tts;
+            }
+            _ => {}
+        }
     }
 
     pub async fn upsert_game(

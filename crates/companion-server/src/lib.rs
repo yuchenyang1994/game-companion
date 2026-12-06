@@ -1,5 +1,6 @@
 pub mod api;
 pub mod brain;
+pub mod models;
 pub mod proactive;
 pub mod providers;
 pub mod tools;

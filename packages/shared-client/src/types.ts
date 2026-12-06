@@ -108,6 +108,21 @@ export interface CompanionState {
   ptt_config: PttConfig;
 }
 
+export interface LocalModelInfo {
+  id: string;
+  kind: "stt" | "tts" | string;
+  name: string;
+  description: string;
+  size_hint: string;
+  status: "not_downloaded" | "downloading" | "extracting" | "ready" | "error";
+  progress: number;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  stage: string | null;
+  error: string | null;
+  local_runtime_enabled: boolean;
+}
+
 export interface SecretStatus {
   has_key: boolean;
   source: "sqlite" | "env" | "none" | string;
@@ -118,6 +133,7 @@ export interface RedactedProvidersConfig {
   stt: {
     kind: string;
     model_dir: string | null;
+    cloud_model: string | null;
     endpoint: string | null;
     api_key_env: string | null;
     api_key_status: SecretStatus;
@@ -126,6 +142,7 @@ export interface RedactedProvidersConfig {
   tts: {
     kind: string;
     model_dir: string | null;
+    cloud_model: string | null;
     voice: string | null;
     endpoint: string | null;
     api_key_env: string | null;
@@ -133,6 +150,7 @@ export interface RedactedProvidersConfig {
     num_threads: number;
   };
   vlm: {
+    provider?: string | null;
     model: string;
     adapter: string | null;
     base_url: string | null;
@@ -155,6 +173,7 @@ export interface ProvidersUpdatePayload {
   stt: {
     kind: string;
     model_dir: string | null;
+    cloud_model: string | null;
     endpoint: string | null;
     api_key_env: string | null;
     api_key?: string | null;
@@ -163,6 +182,7 @@ export interface ProvidersUpdatePayload {
   tts: {
     kind: string;
     model_dir: string | null;
+    cloud_model: string | null;
     voice: string | null;
     endpoint: string | null;
     api_key_env: string | null;
@@ -170,6 +190,7 @@ export interface ProvidersUpdatePayload {
     num_threads: number;
   };
   vlm: {
+    provider?: string | null;
     model: string;
     adapter: string | null;
     base_url: string | null;

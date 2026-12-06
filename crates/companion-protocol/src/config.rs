@@ -192,6 +192,7 @@ pub struct ProvidersConfig {
 pub struct SttConfig {
     pub kind: String,
     pub model_dir: Option<String>,
+    pub cloud_model: Option<String>,
     pub endpoint: Option<String>,
     pub api_key_env: Option<String>,
     pub api_key: Option<String>,
@@ -203,6 +204,7 @@ impl Default for SttConfig {
         Self {
             kind: "local_sherpa".to_string(),
             model_dir: Some("~/.local/share/game-companion/models/sense-voice-int8".to_string()),
+            cloud_model: None,
             endpoint: None,
             api_key_env: None,
             api_key: None,
@@ -216,6 +218,7 @@ impl Default for SttConfig {
 pub struct TtsConfig {
     pub kind: String,
     pub model_dir: Option<String>,
+    pub cloud_model: Option<String>,
     pub voice: Option<String>,
     pub endpoint: Option<String>,
     pub api_key_env: Option<String>,
@@ -228,6 +231,7 @@ impl Default for TtsConfig {
         Self {
             kind: "local_sherpa".to_string(),
             model_dir: Some("~/.local/share/game-companion/models/matcha-icefall-zh-en".to_string()),
+            cloud_model: None,
             voice: None,
             endpoint: None,
             api_key_env: None,
@@ -240,6 +244,8 @@ impl Default for TtsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VlmConfig {
+    /// 可选前端供应商预设 ID（如 "gemini", "openai", "anthropic", "opencode_go", "kimi", "minimax", "glm" 等）
+    pub provider: Option<String>,
     /// genai 模型名或命名空间（如 "gemini-2.5-flash", "deepseek::deepseek-chat", "ollama::qwen2.5vl:7b"）
     pub model: String,
     /// 可选显式协议适配器（openai / gemini / anthropic / deepseek / aliyun / ollama 等）
@@ -263,6 +269,7 @@ pub struct VlmConfig {
 impl Default for VlmConfig {
     fn default() -> Self {
         Self {
+            provider: Some("gemini".to_string()),
             model: "gemini-2.5-flash".to_string(),
             adapter: None,
             base_url: None,
@@ -365,6 +372,7 @@ pub struct RedactedProvidersConfig {
 pub struct RedactedSttConfig {
     pub kind: String,
     pub model_dir: Option<String>,
+    pub cloud_model: Option<String>,
     pub endpoint: Option<String>,
     pub api_key_env: Option<String>,
     pub api_key_status: SecretStatus,
@@ -375,6 +383,7 @@ pub struct RedactedSttConfig {
 pub struct RedactedTtsConfig {
     pub kind: String,
     pub model_dir: Option<String>,
+    pub cloud_model: Option<String>,
     pub voice: Option<String>,
     pub endpoint: Option<String>,
     pub api_key_env: Option<String>,
@@ -384,6 +393,7 @@ pub struct RedactedTtsConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RedactedVlmConfig {
+    pub provider: Option<String>,
     pub model: String,
     pub adapter: Option<String>,
     pub base_url: Option<String>,
@@ -413,6 +423,7 @@ impl AppConfig {
                 stt: RedactedSttConfig {
                     kind: self.providers.stt.kind.clone(),
                     model_dir: self.providers.stt.model_dir.clone(),
+                    cloud_model: self.providers.stt.cloud_model.clone(),
                     endpoint: self.providers.stt.endpoint.clone(),
                     api_key_env: self.providers.stt.api_key_env.clone(),
                     api_key_status: SecretStatus::inspect(
@@ -424,6 +435,7 @@ impl AppConfig {
                 tts: RedactedTtsConfig {
                     kind: self.providers.tts.kind.clone(),
                     model_dir: self.providers.tts.model_dir.clone(),
+                    cloud_model: self.providers.tts.cloud_model.clone(),
                     voice: self.providers.tts.voice.clone(),
                     endpoint: self.providers.tts.endpoint.clone(),
                     api_key_env: self.providers.tts.api_key_env.clone(),
@@ -434,6 +446,7 @@ impl AppConfig {
                     num_threads: self.providers.tts.num_threads,
                 },
                 vlm: RedactedVlmConfig {
+                    provider: self.providers.vlm.provider.clone(),
                     model: self.providers.vlm.model.clone(),
                     adapter: self.providers.vlm.adapter.clone(),
                     base_url: self.providers.vlm.base_url.clone(),

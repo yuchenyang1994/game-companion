@@ -1,5 +1,6 @@
 import type {
   GameProfile,
+  LocalModelInfo,
   ProvidersUpdatePayload,
   RedactedAppConfig,
   RedactedProvidersConfig,
@@ -119,5 +120,29 @@ export class CompanionClient {
       { method: "DELETE" }
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  }
+
+  async fetchModels(): Promise<LocalModelInfo[]> {
+    const res = await fetch(`${this.baseHttpUrl}/api/models`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as LocalModelInfo[];
+  }
+
+  async downloadModel(id: string): Promise<LocalModelInfo> {
+    const res = await fetch(
+      `${this.baseHttpUrl}/api/models/${encodeURIComponent(id)}/download`,
+      { method: "POST" }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as LocalModelInfo;
+  }
+
+  async deleteModel(id: string): Promise<LocalModelInfo[]> {
+    const res = await fetch(
+      `${this.baseHttpUrl}/api/models/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as LocalModelInfo[];
   }
 }

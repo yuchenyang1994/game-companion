@@ -126,10 +126,16 @@ impl CloudOpenAiSttProvider {
         let api_key = resolve_secret(cfg.api_key.as_deref(), cfg.api_key_env.as_deref())
             .context("cloud STT requires api_key or api_key_env")?;
         let model = cfg
-            .model_dir
+            .cloud_model
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains('/'))
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                cfg.model_dir
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with('~') && !s.starts_with('/'))
+            })
             .unwrap_or("FunAudioLLM/SenseVoiceSmall")
             .to_string();
 

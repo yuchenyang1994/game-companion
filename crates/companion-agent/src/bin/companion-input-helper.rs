@@ -23,7 +23,7 @@ mod linux_impl {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use companion_agent::input::window::{
         map_linux_abs_code, map_linux_key_code, map_linux_rel_code,
@@ -45,7 +45,13 @@ mod linux_impl {
 
     struct FilterState {
         ptt_codes: [Option<u16>; 2],
-        capturing: bool,
+        capture_until: Option<Instant>,
+    }
+
+    impl FilterState {
+        fn is_capturing(&self, now: Instant) -> bool {
+            self.capture_until.is_some_and(|deadline| now <= deadline)
+        }
     }
 
     pub fn run() {
@@ -57,7 +63,7 @@ mod linux_impl {
         let running = Arc::new(AtomicBool::new(true));
         let filter = Arc::new(Mutex::new(FilterState {
             ptt_codes: [None, None],
-            capturing: false,
+            capture_until: None,
         }));
         let active_paths: Arc<Mutex<HashSet<PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
         let stdout_lock: Arc<Mutex<io::Stdout>> = Arc::new(Mutex::new(io::stdout()));
@@ -95,7 +101,11 @@ mod linux_impl {
                     st.ptt_codes[1] = gp.parse::<u16>().ok().filter(|&c| c > 0);
                 }
                 ["CAPTURE", flag] => {
-                    filter.lock().unwrap().capturing = *flag == "1";
+                    filter.lock().unwrap().capture_until = if *flag == "1" {
+                        Some(Instant::now() + Duration::from_secs(6))
+                    } else {
+                        None
+                    };
                 }
                 _ => {}
             }
@@ -181,9 +191,13 @@ mod linux_impl {
                                     emit_line(stdout_lock, &format!("W {label}"));
                                 }
                                 let should_forward_ptt = {
-                                    let st = filter.lock().unwrap();
-                                    st.capturing
-                                        || st.ptt_codes.iter().any(|c| *c == Some(ev.code))
+                                    let now = Instant::now();
+                                    let mut st = filter.lock().unwrap();
+                                    let capturing = st.is_capturing(now);
+                                    if !capturing && st.capture_until.is_some() {
+                                        st.capture_until = None;
+                                    }
+                                    capturing || st.ptt_codes.iter().any(|c| *c == Some(ev.code))
                                 };
                                 if should_forward_ptt {
                                     emit_line(

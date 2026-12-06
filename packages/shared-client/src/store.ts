@@ -3,6 +3,7 @@ import { CompanionClient } from "./client";
 import type {
   Chattiness,
   CompanionState,
+  LocalModelInfo,
   ProvidersUpdatePayload,
   PttConfig,
   RedactedAppConfig,
@@ -21,6 +22,7 @@ interface CompanionStore {
   connected: boolean;
   state: CompanionState | null;
   config: RedactedAppConfig | null;
+  models: LocalModelInfo[];
   activity: ActivityBanner | null;
   capturingHotkeyTarget: "keyboard" | "gamepad" | null;
   lastError: string | null;
@@ -40,6 +42,9 @@ interface CompanionStore {
   createGame: (id: string, notes?: string) => Promise<void>;
   deleteGame: (id: string) => Promise<void>;
   saveProviders: (payload: ProvidersUpdatePayload) => Promise<void>;
+  fetchModels: () => Promise<void>;
+  downloadModel: (id: string) => Promise<void>;
+  deleteModel: (id: string) => Promise<void>;
 }
 
 const DEFAULT_ORIGIN = "http://127.0.0.1:38420";
@@ -49,6 +54,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   connected: false,
   state: null,
   config: null,
+  models: [],
   activity: null,
   capturingHotkeyTarget: null,
   lastError: null,
@@ -166,6 +172,10 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
             .fetchConfig()
             .then((config) => set({ config }))
             .catch(() => {});
+          client
+            .fetchModels()
+            .then((models) => set({ models }))
+            .catch(() => {});
         }
       }
     );
@@ -244,5 +254,34 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
         ? { config: { ...prev.config, providers: updated }, lastError: null }
         : prev
     );
+  },
+
+  fetchModels: async () => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const models = await client.fetchModels();
+      set({ models });
+    } catch {
+      // Ignore transient network errors
+    }
+  },
+
+  downloadModel: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    const updated = await client.downloadModel(id);
+    set((prev) => ({
+      models: prev.models.some((m) => m.id === id)
+        ? prev.models.map((m) => (m.id === id ? updated : m))
+        : [...prev.models, updated],
+    }));
+  },
+
+  deleteModel: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    const models = await client.deleteModel(id);
+    set({ models });
   },
 }));

@@ -92,6 +92,10 @@ impl PttController {
             if now > deadline {
                 self.capture_target = None;
             } else if pressed {
+                // 忽略鼠标左/右键，防止点击界面按钮时误录成 MouseL / MouseR
+                if code == 0x110 || code == 0x111 {
+                    return None;
+                }
                 self.capture_target = None;
                 let label = linux_code_display_name(code);
                 return Some(PttAction::Captured {
@@ -191,6 +195,9 @@ pub fn linux_code_display_name(code: u16) -> String {
         0x112 => "MouseMid".into(),
         0x113 => "MouseSide1".into(),
         0x114 => "MouseSide2".into(),
+        0x115 => "MouseForward".into(),
+        0x116 => "MouseBack".into(),
+        0x117 => "MouseTask".into(),
         0x130 => "PadA".into(),
         0x131 => "PadB".into(),
         0x133 => "PadX".into(),

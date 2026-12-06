@@ -33,6 +33,9 @@ pub fn build_router(ctx: Arc<BrainContext>, static_dir: Option<&str>) -> Router 
         .route("/api/state", get(get_state))
         .route("/api/config", get(get_config))
         .route("/api/config/providers", put(update_providers))
+        .route("/api/models", get(list_models))
+        .route("/api/models/{id}/download", post(download_model))
+        .route("/api/models/{id}", delete(delete_model))
         .route("/api/games", get(list_games).post(upsert_game))
         .route("/api/games/{id}", delete(delete_game))
         .route("/api/games/{id}/activate", post(activate_game))
@@ -87,6 +90,52 @@ async fn update_providers(
         Ok(redacted) => (StatusCode::OK, Json(json!(redacted))).into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_models(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
+    Json(ctx.models.list_models())
+}
+
+async fn download_model(
+    State(ctx): State<Arc<BrainContext>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let ctx_done = Arc::clone(&ctx);
+    match ctx.models.start_download(&id, move |kind, dir| async move {
+        ctx_done.reload_local_voice_provider(&kind, Some(dir)).await;
+    }) {
+        Ok(info) => (StatusCode::ACCEPTED, Json(json!(info))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_model(
+    State(ctx): State<Arc<BrainContext>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let kind = ctx
+        .models
+        .list_models()
+        .into_iter()
+        .find(|m| m.id == id)
+        .map(|m| m.kind);
+    match ctx.models.delete_model(&id) {
+        Ok(()) => {
+            if let Some(k) = kind {
+                ctx.reload_local_voice_provider(&k, None).await;
+            }
+            (StatusCode::OK, Json(json!(ctx.models.list_models()))).into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
             Json(json!({ "error": err.to_string() })),
         )
             .into_response(),
