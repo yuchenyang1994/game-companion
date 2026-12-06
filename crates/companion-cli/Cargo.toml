@@ -1,0 +1,20 @@
+[package]
+name = "companion-cli"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+local-sherpa = ["companion-agent/local-sherpa", "companion-server/local-sherpa"]
+
+[dependencies]
+companion-agent.workspace = true
+companion-protocol.workspace = true
+companion-server.workspace = true
+
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

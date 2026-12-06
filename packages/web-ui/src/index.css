@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+html.overlay-mode,
+html.overlay-mode body,
+html.overlay-mode #root {
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+}

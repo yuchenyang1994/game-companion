@@ -1,0 +1,9 @@
+{
+  "name": "@game-companion/decky-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@game-companion/shared-client": "*"
+  }
+}

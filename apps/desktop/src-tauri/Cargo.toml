@@ -1,0 +1,27 @@
+[package]
+name = "game-companion-desktop"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+local-sherpa = ["companion-agent/local-sherpa", "companion-server/local-sherpa"]
+
+[lib]
+name = "game_companion_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+companion-agent.workspace = true
+companion-protocol.workspace = true
+companion-server.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

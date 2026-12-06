@@ -1,0 +1,231 @@
+import { create } from "zustand";
+import { CompanionClient } from "./client";
+import type {
+  Chattiness,
+  CompanionState,
+  ProvidersUpdatePayload,
+  PttConfig,
+  RedactedAppConfig,
+  UiCommand,
+  UiEvent,
+} from "./types";
+
+export interface ActivityBanner {
+  kind: "tool" | "compaction";
+  label: string;
+  isError?: boolean;
+}
+
+interface CompanionStore {
+  serverOrigin: string;
+  connected: boolean;
+  state: CompanionState | null;
+  config: RedactedAppConfig | null;
+  activity: ActivityBanner | null;
+  capturingHotkeyTarget: "keyboard" | "gamepad" | null;
+  lastError: string | null;
+  client: CompanionClient | null;
+  connect: (origin?: string) => void;
+  disconnect: () => void;
+  sendCommand: (cmd: UiCommand) => void;
+  setMuted: (muted: boolean) => void;
+  setChattiness: (chattiness: Chattiness) => void;
+  setCaptureEnabled: (enabled: boolean) => void;
+  setVadEnabled: (enabled: boolean) => void;
+  updatePttConfig: (ptt: PttConfig) => void;
+  startHotkeyCapture: (target: "keyboard" | "gamepad") => void;
+  switchGame: (gameId: string) => void;
+  createGame: (id: string, notes?: string) => Promise<void>;
+  saveProviders: (payload: ProvidersUpdatePayload) => Promise<void>;
+}
+
+const DEFAULT_ORIGIN = "http://127.0.0.1:38420";
+
+export const useCompanionStore = create<CompanionStore>((set, get) => ({
+  serverOrigin: DEFAULT_ORIGIN,
+  connected: false,
+  state: null,
+  config: null,
+  activity: null,
+  capturingHotkeyTarget: null,
+  lastError: null,
+  client: null,
+
+  connect: (origin) => {
+    const targetOrigin = origin ?? get().serverOrigin;
+    get().client?.disconnect();
+
+    const client = new CompanionClient(targetOrigin);
+    set({ serverOrigin: targetOrigin, client, lastError: null });
+
+    client.connect(
+      (event: UiEvent) => {
+        set((prev) => {
+          switch (event.type) {
+            case "state_snapshot":
+              return { state: event.state };
+            case "fsm_changed":
+              return prev.state
+                ? { state: { ...prev.state, fsm_state: event.fsm_state } }
+                : prev;
+            case "game_changed":
+              return prev.state
+                ? { state: { ...prev.state, active_game: event.game } }
+                : prev;
+            case "games_updated":
+              return prev.state
+                ? { state: { ...prev.state, games: event.games } }
+                : prev;
+            case "summaries_updated":
+              return prev.state
+                ? {
+                    state: {
+                      ...prev.state,
+                      game_overview: event.game_overview,
+                      recent_summaries: event.recent_summaries,
+                    },
+                  }
+                : prev;
+            case "vision_status_updated":
+              return prev.state
+                ? { state: { ...prev.state, vision: event.metrics } }
+                : prev;
+            case "ptt_state_updated":
+              return prev.state
+                ? { state: { ...prev.state, ptt_active: event.active } }
+                : prev;
+            case "ptt_config_updated":
+              return prev.state
+                ? {
+                    capturingHotkeyTarget: null,
+                    state: { ...prev.state, ptt_config: event.ptt },
+                  }
+                : { capturingHotkeyTarget: null };
+            case "hotkey_captured":
+              return { capturingHotkeyTarget: null };
+            case "message_added":
+              return prev.state
+                ? {
+                    activity: null,
+                    state: {
+                      ...prev.state,
+                      recent_messages: [
+                        ...prev.state.recent_messages.slice(-59),
+                        event.message,
+                      ],
+                    },
+                  }
+                : prev;
+            case "message_delta":
+              return prev.state
+                ? {
+                    state: {
+                      ...prev.state,
+                      recent_messages: prev.state.recent_messages.map((m) =>
+                        m.id === event.id
+                          ? { ...m, text: m.text + event.delta }
+                          : m
+                      ),
+                    },
+                  }
+                : prev;
+            case "tool_call_started":
+              return {
+                activity: {
+                  kind: "tool",
+                  label: `正在调用工具：${event.name}...`,
+                },
+              };
+            case "tool_call_finished":
+              return {
+                activity: {
+                  kind: "tool",
+                  label: `${event.name}：${event.summary}`,
+                  isError: event.is_error,
+                },
+              };
+            case "context_compacted":
+              return {
+                activity: {
+                  kind: "compaction",
+                  label: `已压缩 ${event.removed_messages} 条对话 → L1 摘要`,
+                },
+              };
+            case "error":
+              return { lastError: event.message };
+          }
+        });
+      },
+      (connected) => {
+        set({ connected });
+        if (connected) {
+          client
+            .fetchConfig()
+            .then((config) => set({ config }))
+            .catch(() => {});
+        }
+      }
+    );
+  },
+
+  disconnect: () => {
+    get().client?.disconnect();
+    set({ client: null, connected: false });
+  },
+
+  sendCommand: (cmd) => {
+    get().client?.send(cmd);
+  },
+
+  setMuted: (muted) => {
+    get().client?.send({ type: "set_muted", muted });
+  },
+
+  setChattiness: (chattiness) => {
+    get().client?.send({ type: "set_chattiness", chattiness });
+  },
+
+  setCaptureEnabled: (enabled: boolean) => {
+    get().client?.send({ type: "set_capture_enabled", enabled });
+  },
+
+  setVadEnabled: (enabled) => {
+    get().client?.send({ type: "set_vad_enabled", enabled });
+  },
+
+  updatePttConfig: (ptt) => {
+    get().client?.send({ type: "update_ptt_config", ptt });
+  },
+
+  startHotkeyCapture: (target) => {
+    set({ capturingHotkeyTarget: target });
+    get().client?.send({ type: "start_hotkey_capture", target });
+    setTimeout(() => {
+      if (get().capturingHotkeyTarget === target) {
+        set({ capturingHotkeyTarget: null });
+      }
+    }, 6500);
+  },
+
+  switchGame: (gameId) => {
+    get().client?.send({ type: "switch_game", game_id: gameId });
+  },
+
+  createGame: async (id, notes) => {
+    const client = get().client;
+    if (!client) return;
+    await client.upsertGame(id, notes);
+    client.send({ type: "switch_game", game_id: id });
+  },
+
+  saveProviders: async (payload) => {
+    const client = get().client;
+    if (!client) return;
+    const updated = await client.updateProviders(payload);
+    set((prev) =>
+      prev.config
+        ? { config: { ...prev.config, providers: updated }, lastError: null }
+        : prev
+    );
+  },
+}));

@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Tauri
+apps/desktop/src-tauri/gen/
+
+# Local config, database & models
+config.toml
+*.local.toml
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+models/
+.env
+.env.*
+
+# Logs & OS
+*.log
+.DS_Store

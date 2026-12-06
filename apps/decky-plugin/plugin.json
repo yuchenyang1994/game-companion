@@ -1,0 +1,10 @@
+{
+  "name": "Game Companion",
+  "author": "Game Companion Contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["ai", "companion", "voice", "guide"],
+    "description": "AI Game Companion controller for Steam Deck Gaming Mode (connects to local or PC/NAS companion-server)."
+  }
+}

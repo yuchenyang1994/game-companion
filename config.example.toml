@@ -1,0 +1,67 @@
+# Game Companion 示例配置
+# 复制为 ~/.config/game-companion/config.toml 或通过 --config 指定
+
+# 运行模式: "all" (单机一体) | "agent" (仅边缘采集，如 Steam Deck 瘦客户端) | "server" (仅推理服务端，如 PC/NAS)
+mode = "all"
+
+[server]
+bind_addr = "0.0.0.0:38420"
+# 若提供已构建的前端静态目录，手机/副屏可直接通过浏览器访问
+# static_dir = "packages/web-ui/dist"
+
+[agent]
+# 当 mode = "agent" 时，指向局域网 PC 或 NAS 上运行的 companion-server
+server_url = "ws://127.0.0.1:38420/ws/agent"
+# 外放时启用 PipeWire WebRTC AEC；戴耳机可关闭
+enable_aec = true
+# 话痨档位: "quiet" | "normal" | "chatty"
+chattiness = "normal"
+
+[agent.vision]
+# "auto" | "portal_pipewire" | "gamescope_pipewire" | "folder_replay" | "disabled"
+capture_backend = "auto"
+# 信号采样频率（推荐 2 FPS，纯 CPU <1ms，绝不漏受击/暴毙瞬态）
+signal_fps = 2
+# 环形缓冲保留秒数
+buffer_seconds = 12
+# 冷场心跳间隔（秒）
+idle_heartbeat_secs = 180
+# 启动时是否自动开启看屏（默认 false，建议在 UI 点「开启看屏」避免启动强弹窗）
+auto_start_capture = false
+# replay_dir = "./test_frames"
+
+[agent.input]
+# 是否开启零按键记录的操作节奏感知（仅统计频率与空闲时长；无权限或强反作弊网游可关）
+enabled = true
+# 连续零操作超过该秒数视为离席挂机，自动暂停冷场心跳
+afk_idle_secs = 90
+
+[providers.stt]
+# "local_sherpa" | "cloud_openai_compat"
+kind = "local_sherpa"
+model_dir = "~/.local/share/game-companion/models/sense-voice-int8"
+num_threads = 2
+
+[providers.tts]
+# "local_sherpa" | "cloud_edge" | "cloud_openai_compat"
+kind = "local_sherpa"
+model_dir = "~/.local/share/game-companion/models/matcha-icefall-zh-en"
+num_threads = 2
+
+[providers.vlm]
+# 支持 genai 30+ 原生模型（直接写模型名或带命名空间，如：
+#   "gemini-2.5-flash" | "deepseek::deepseek-chat" | "aliyun::qwen-vl-plus" | "ollama::qwen2.5vl:7b"）
+# 也支持配置 base_url 接入任意 OpenAI 兼容网关（豆包 / OpenRouter / 中转站 / 自建 vLLM）
+model = "gemini-2.5-flash"
+# adapter = "openai"
+# base_url = "https://openrouter.ai/api/v1/"
+api_key_env = "COMPANION_VLM_API_KEY"
+# 可选：指定更便宜的独立模型执行上下文自动摘要压缩
+# compaction_model = "gemini-2.5-flash-lite"
+keep_recent_image_turns = 1
+max_messages_before_compact = 16
+
+[providers.search]
+# "disabled" | "searxng" | "tavily" | "brave"
+kind = "disabled"
+# base_url = "http://nas.local:8080"

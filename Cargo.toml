@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/companion-protocol",
+    "crates/companion-llm",
+    "crates/companion-agent-core",
+    "crates/companion-store",
+    "crates/companion-agent",
+    "crates/companion-server",
+    "crates/companion-cli",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Game Companion Contributors"]
+
+[workspace.dependencies]
+companion-protocol = { path = "crates/companion-protocol" }
+companion-llm = { path = "crates/companion-llm" }
+companion-agent-core = { path = "crates/companion-agent-core" }
+companion-store = { path = "crates/companion-store" }
+companion-agent = { path = "crates/companion-agent" }
+companion-server = { path = "crates/companion-server" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+cpal = "0.15"
+directories = "6"
+fast_image_resize = "5"
+futures-util = "0.3"
+genai = "0.7"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+libc = "0.2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sherpa-onnx = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.26"
+tokio-util = "0.7"
+toml = "0.8"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }

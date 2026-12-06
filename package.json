@@ -1,0 +1,16 @@
+{
+  "name": "game-companion",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/desktop",
+    "apps/decky-plugin"
+  ],
+  "scripts": {
+    "dev:web": "npm -w @game-companion/web-ui run dev",
+    "build:web": "npm -w @game-companion/web-ui run build",
+    "typecheck": "npm -w @game-companion/shared-client run typecheck && npm -w @game-companion/web-ui run typecheck",
+    "dev:desktop": "npm -w @game-companion/desktop run tauri:dev",
+    "build:desktop": "npm -w @game-companion/desktop run tauri:build"
+  }
+}

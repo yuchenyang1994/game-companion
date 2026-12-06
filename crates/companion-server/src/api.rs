@@ -1,0 +1,340 @@
+use std::sync::Arc;
+
+use anyhow::Result;
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Path, State, WebSocketUpgrade};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use companion_protocol::{AgentToServer, AppConfig, ProvidersConfig, UiCommand, UiEvent};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::net::TcpListener;
+use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::ServeDir;
+
+use crate::brain::BrainContext;
+use crate::tools::HighResFrameResult;
+
+#[derive(Debug, Deserialize)]
+struct UpsertGamePayload {
+    id: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+pub fn build_router(ctx: Arc<BrainContext>, static_dir: Option<&str>) -> Router {
+    let mut router = Router::new()
+        .route("/api/health", get(health))
+        .route("/api/state", get(get_state))
+        .route("/api/config", get(get_config))
+        .route("/api/config/providers", put(update_providers))
+        .route("/api/games", get(list_games).post(upsert_game))
+        .route("/api/games/{id}", delete(delete_game))
+        .route("/api/games/{id}/activate", post(activate_game))
+        .route("/api/sessions", get(list_sessions))
+        .route("/api/summaries", get(list_summaries))
+        .route("/ws/ui", get(ws_ui_handler))
+        .route("/ws/agent", get(ws_agent_handler))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any),
+        )
+        .with_state(ctx);
+
+    if let Some(dir) = static_dir {
+        router = router.fallback_service(ServeDir::new(dir));
+    }
+
+    router
+}
+
+pub async fn serve(config: AppConfig) -> Result<()> {
+    let bind_addr = config.server.bind_addr.clone();
+    let static_dir = config.server.static_dir.clone();
+    let ctx = BrainContext::new(config)?;
+    let app = build_router(ctx, static_dir.as_deref());
+
+    let listener = TcpListener::bind(&bind_addr).await?;
+    tracing::info!(addr = %bind_addr, "companion-server listening");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn health() -> impl IntoResponse {
+    Json(json!({ "status": "ok", "service": "companion-server" }))
+}
+
+async fn get_state(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
+    Json(ctx.snapshot().await)
+}
+
+async fn get_config(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
+    Json(ctx.redacted_config().await)
+}
+
+async fn update_providers(
+    State(ctx): State<Arc<BrainContext>>,
+    Json(providers): Json<ProvidersConfig>,
+) -> impl IntoResponse {
+    match ctx.reload_providers(providers).await {
+        Ok(redacted) => (StatusCode::OK, Json(json!(redacted))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_games(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
+    match ctx.list_games() {
+        Ok(games) => (StatusCode::OK, Json(json!(games))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn upsert_game(
+    State(ctx): State<Arc<BrainContext>>,
+    Json(payload): Json<UpsertGamePayload>,
+) -> impl IntoResponse {
+    match ctx
+        .upsert_game(&payload.id, payload.display_name, payload.notes)
+        .await
+    {
+        Ok(game) => (StatusCode::OK, Json(json!(game))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_game(
+    State(ctx): State<Arc<BrainContext>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match ctx.delete_game(&id).await {
+        Ok(deleted) => (StatusCode::OK, Json(json!({ "deleted": deleted }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn activate_game(
+    State(ctx): State<Arc<BrainContext>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match ctx.switch_active_game(&id, None).await {
+        Ok(game) => (StatusCode::OK, Json(json!(game))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_sessions(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
+    match ctx.list_sessions(20) {
+        Ok(sessions) => (StatusCode::OK, Json(json!(sessions))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_summaries(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
+    match ctx.list_active_summaries().await {
+        Ok((overview, recent_l1)) => (
+            StatusCode::OK,
+            Json(json!({ "game_overview": overview, "recent_summaries": recent_l1 })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn ws_ui_handler(
+    ws: WebSocketUpgrade,
+    State(ctx): State<Arc<BrainContext>>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_ui_socket(socket, ctx))
+}
+
+async fn handle_ui_socket(socket: WebSocket, ctx: Arc<BrainContext>) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut rx = ctx.ui_tx.subscribe();
+
+    let snapshot = UiEvent::StateSnapshot {
+        state: ctx.snapshot().await,
+    };
+    if let Ok(payload) = serde_json::to_string(&snapshot) {
+        if sender.send(Message::Text(payload.into())).await.is_err() {
+            return;
+        }
+    }
+
+    let send_task = tokio::spawn(async move {
+        while let Ok(event) = rx.recv().await {
+            if let Ok(payload) = serde_json::to_string(&event) {
+                if sender.send(Message::Text(payload.into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    while let Some(Ok(msg)) = receiver.next().await {
+        if let Message::Text(text) = msg {
+            if let Ok(cmd) = serde_json::from_str::<UiCommand>(&text) {
+                ctx.handle_ui_command(cmd).await;
+            }
+        }
+    }
+
+    send_task.abort();
+}
+
+async fn ws_agent_handler(
+    ws: WebSocketUpgrade,
+    State(ctx): State<Arc<BrainContext>>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_agent_socket(socket, ctx))
+}
+
+async fn handle_agent_socket(socket: WebSocket, ctx: Arc<BrainContext>) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut rx = ctx.agent_tx.subscribe();
+    ctx.set_agent_connected(true).await;
+
+    let send_task = tokio::spawn(async move {
+        while let Ok(cmd) = rx.recv().await {
+            if let Ok(payload) = serde_json::to_string(&cmd) {
+                if sender.send(Message::Text(payload.into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    while let Some(Ok(msg)) = receiver.next().await {
+        if let Message::Text(text) = msg {
+            match serde_json::from_str::<AgentToServer>(&text) {
+                Ok(AgentToServer::Hello {
+                    agent_id,
+                    hostname,
+                    platform,
+                }) => {
+                    tracing::info!(%agent_id, %hostname, %platform, "agent registered");
+                }
+                Ok(AgentToServer::TriggerFrameBatch {
+                    reason,
+                    context_hint,
+                    input_summary,
+                    frames_b64,
+                    ..
+                }) => {
+                    tracing::info!(%reason, frames = frames_b64.len(), "received proactive trigger frames");
+                    let ctx_clone = Arc::clone(&ctx);
+                    tokio::spawn(async move {
+                        ctx_clone
+                            .handle_proactive_trigger(reason, context_hint, input_summary, frames_b64)
+                            .await;
+                    });
+                }
+                Ok(AgentToServer::HighResFrameResponse {
+                    request_id,
+                    frame_b64,
+                    width,
+                    height,
+                    input_summary,
+                    error,
+                }) => {
+                    ctx.resolve_highres_frame(
+                        &request_id,
+                        HighResFrameResult {
+                            frame_b64,
+                            width,
+                            height,
+                            input_summary,
+                            error,
+                        },
+                    )
+                    .await;
+                }
+                Ok(AgentToServer::VisionStatus { metrics }) => {
+                    ctx.update_vision_status(metrics).await;
+                }
+                Ok(AgentToServer::UserSpeechAudio {
+                    sample_rate,
+                    source,
+                    pcm16_b64,
+                    frames_b64,
+                    input_summary,
+                }) => {
+                    tracing::info!(
+                        sample_rate,
+                        %source,
+                        frames = frames_b64.len(),
+                        "received user speech slice"
+                    );
+                    let ctx_clone = Arc::clone(&ctx);
+                    tokio::spawn(async move {
+                        ctx_clone
+                            .handle_user_speech_audio(
+                                sample_rate,
+                                source,
+                                pcm16_b64,
+                                frames_b64,
+                                input_summary,
+                            )
+                            .await;
+                    });
+                }
+                Ok(AgentToServer::BargeIn { turn_id }) => {
+                    tracing::info!(turn_id, "agent reported barge-in");
+                    ctx.handle_ui_command(UiCommand::Interrupt).await;
+                }
+                Ok(AgentToServer::PttStateChanged {
+                    active,
+                    trigger_label,
+                }) => {
+                    tracing::info!(active, %trigger_label, "agent PTT state changed");
+                    ctx.handle_ptt_state(active, trigger_label).await;
+                }
+                Ok(AgentToServer::HotkeyCaptured { target, binding }) => {
+                    tracing::info!(%target, label = %binding.label, "captured custom hotkey");
+                    ctx.handle_hotkey_captured(target, binding).await;
+                }
+                Ok(AgentToServer::Heartbeat { .. }) => {}
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid agent payload");
+                }
+            }
+        }
+    }
+
+    send_task.abort();
+    ctx.set_agent_connected(false).await;
+}

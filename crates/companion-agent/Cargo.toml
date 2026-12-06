@@ -1,0 +1,35 @@
+[package]
+name = "companion-agent"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["pipewire-capture"]
+pipewire-capture = ["dep:ashpd", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+local-sherpa = ["dep:sherpa-onnx"]
+
+[dependencies]
+companion-protocol.workspace = true
+
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+cpal.workspace = true
+directories.workspace = true
+fast_image_resize.workspace = true
+futures-util.workspace = true
+image.workspace = true
+serde_json.workspace = true
+sherpa-onnx = { workspace = true, optional = true }
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["tokio"], optional = true }
+gstreamer = { version = "0.23", optional = true }
+gstreamer-app = { version = "0.23", optional = true }
+gstreamer-video = { version = "0.23", optional = true }
+libc.workspace = true
