@@ -1,7 +1,9 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Cloud,
   Cpu,
   Download,
@@ -242,10 +244,13 @@ export function SettingsPage({
     startHotkeyCapture,
     bindWaylandShortcut,
     setPrivilegedInputEnabled,
+    setAudioInputDevice,
+    refreshAudioInputDevices,
     saveProviders,
     fetchModels,
     downloadModel,
     deleteModel,
+    fetchVlmModels,
   } = useCompanionStore();
 
   const [tab, setTab] = useState(initialTab);
@@ -259,6 +264,26 @@ export function SettingsPage({
   const [vlmModel, setVlmModel] = useState("");
   const [vlmBaseUrl, setVlmBaseUrl] = useState("");
   const [vlmApiKey, setVlmApiKey] = useState("");
+  const [vlmReasoningEffort, setVlmReasoningEffort] = useState<string>(UNBOUND_SENTINEL);
+  const [remoteVlmModels, setRemoteVlmModels] = useState<string[]>([]);
+  const [loadingVlmModels, setLoadingVlmModels] = useState(false);
+  const [vlmModelsError, setVlmModelsError] = useState<string | null>(null);
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const modelComboRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!modelDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        modelComboRef.current &&
+        !modelComboRef.current.contains(e.target as Node)
+      ) {
+        setModelDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [modelDropdownOpen]);
 
   const [searchKind, setSearchKind] = useState("disabled");
   const [searchBaseUrl, setSearchBaseUrl] = useState("");
@@ -287,6 +312,7 @@ export function SettingsPage({
     setVlmAdapter(config.providers.vlm.adapter ?? matchedPreset?.adapter ?? null);
     setVlmModel(config.providers.vlm.model);
     setVlmBaseUrl(config.providers.vlm.base_url ?? "");
+    setVlmReasoningEffort(config.providers.vlm.reasoning_effort || UNBOUND_SENTINEL);
     setSearchKind(config.providers.search.kind || "disabled");
     setSearchBaseUrl(config.providers.search.base_url ?? "");
     setSttKind(config.providers.stt.kind || "local_sherpa");
@@ -301,8 +327,9 @@ export function SettingsPage({
   useEffect(() => {
     if (connected && tab === "voice") {
       fetchModels();
+      refreshAudioInputDevices();
     }
-  }, [connected, tab, fetchModels]);
+  }, [connected, tab, fetchModels, refreshAudioInputDevices]);
 
   const anyModelBusy = models.some(
     (m) => m.status === "downloading" || m.status === "extracting"
@@ -347,6 +374,8 @@ export function SettingsPage({
           base_url: vlmBaseUrl.trim() ? vlmBaseUrl.trim() : null,
           api_key_env: p.vlm.api_key_env,
           api_key: clearStoredKeys ? "" : vlmApiKey.trim() ? vlmApiKey.trim() : undefined,
+          reasoning_effort:
+            vlmReasoningEffort === UNBOUND_SENTINEL ? null : vlmReasoningEffort,
           compaction_model: p.vlm.compaction_model,
           keep_recent_image_turns: p.vlm.keep_recent_image_turns,
           max_messages_before_compact: p.vlm.max_messages_before_compact,
@@ -382,10 +411,43 @@ export function SettingsPage({
     setVlmProvider(preset.id);
     setVlmAdapter(preset.adapter);
     setVlmBaseUrl(preset.defaultBaseUrl);
+    setRemoteVlmModels([]);
+    setVlmModelsError(null);
     if (preset.defaultModel) {
       setVlmModel(preset.defaultModel);
     }
   };
+
+  const handleFetchRemoteVlmModels = async () => {
+    setLoadingVlmModels(true);
+    setVlmModelsError(null);
+    try {
+      const list = await fetchVlmModels({
+        adapter: vlmAdapter,
+        base_url: vlmBaseUrl.trim() ? vlmBaseUrl.trim() : null,
+        api_key: vlmApiKey.trim() ? vlmApiKey.trim() : null,
+      });
+      setRemoteVlmModels(list);
+      setModelDropdownOpen(true);
+      if (list.length === 0) {
+        setVlmModelsError("该接口返回了空的模型列表，你可以直接手动输入模型名。");
+      }
+    } catch (err) {
+      setVlmModelsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingVlmModels(false);
+    }
+  };
+
+  const modelChoices =
+    remoteVlmModels.length > 0
+      ? remoteVlmModels
+      : activeVlmPreset.suggestedModels;
+  const trimmedModelQuery = vlmModel.trim().toLowerCase();
+  const filteredModelChoices =
+    trimmedModelQuery && !modelChoices.some((m) => m.toLowerCase() === trimmedModelQuery)
+      ? modelChoices.filter((m) => m.toLowerCase().includes(trimmedModelQuery))
+      : modelChoices;
 
   const handleReconnect = (e: FormEvent) => {
     e.preventDefault();
@@ -529,17 +591,104 @@ export function SettingsPage({
                     </Select>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground">
-                      模型名称（可自由输入或点选推荐）
-                    </label>
-                    <Input
-                      value={vlmModel}
-                      onChange={(e) => setVlmModel(e.target.value)}
-                      placeholder={
-                        activeVlmPreset.defaultModel || "输入模型 ID，如 gpt-4.1-mini"
-                      }
-                    />
+                  <div className="space-y-1.5" ref={modelComboRef}>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-foreground">
+                        模型名称（可下拉选择或输入）
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!connected || loadingVlmModels}
+                        onClick={handleFetchRemoteVlmModels}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-300 hover:bg-primary/15 hover:text-indigo-200 disabled:opacity-50 cursor-pointer transition-colors"
+                        title="从当前供应商的 /models 接口实时拉取可用模型列表"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${loadingVlmModels ? "animate-spin" : ""}`}
+                        />
+                        {loadingVlmModels
+                          ? "拉取中..."
+                          : remoteVlmModels.length > 0
+                          ? `刷新 (${remoteVlmModels.length})`
+                          : "拉取在线模型"}
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Input
+                        value={vlmModel}
+                        onFocus={() => setModelDropdownOpen(true)}
+                        onChange={(e) => {
+                          setVlmModel(e.target.value);
+                          setModelDropdownOpen(true);
+                        }}
+                        placeholder={
+                          activeVlmPreset.defaultModel || "输入或点选模型 ID"
+                        }
+                        className="pr-8 font-mono"
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => setModelDropdownOpen((open) => !open)}
+                        className="absolute inset-y-0 right-0 flex items-center px-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                        aria-label="展开模型列表"
+                      >
+                        <ChevronDown
+                          className={`h-4 w-4 transition-transform ${
+                            modelDropdownOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {modelDropdownOpen && (
+                        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-50 max-h-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl">
+                          <div className="flex items-center justify-between px-2 py-1 text-[10px] text-muted-foreground">
+                            <span>
+                              {remoteVlmModels.length > 0
+                                ? `在线拉取的模型 (${filteredModelChoices.length}/${remoteVlmModels.length})`
+                                : "预设推荐模型（可点右上角拉取在线列表）"}
+                            </span>
+                            {remoteVlmModels.length > 0 && (
+                              <span className="text-emerald-400">Live</span>
+                            )}
+                          </div>
+                          {filteredModelChoices.length === 0 ? (
+                            <div className="px-2 py-2 text-xs text-muted-foreground">
+                              无匹配预设，可直接按当前输入保存自定义模型名
+                            </div>
+                          ) : (
+                            filteredModelChoices.map((modelId) => {
+                              const selected = vlmModel.trim() === modelId;
+                              return (
+                                <button
+                                  key={modelId}
+                                  type="button"
+                                  onClick={() => {
+                                    setVlmModel(modelId);
+                                    setModelDropdownOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left font-mono text-xs cursor-pointer transition-colors ${
+                                    selected
+                                      ? "bg-primary/20 text-indigo-200"
+                                      : "text-foreground hover:bg-accent"
+                                  }`}
+                                >
+                                  <span className="truncate">{modelId}</span>
+                                  {selected && (
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {vlmModelsError && (
+                      <p className="text-[11px] text-amber-300/90 break-all">
+                        {vlmModelsError}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -566,7 +715,7 @@ export function SettingsPage({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-foreground">
                       Base URL（可按国内 / 海外 / 代理微调）
@@ -595,10 +744,31 @@ export function SettingsPage({
                       }
                     />
                   </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      思考深度（Reasoning Effort）
+                    </label>
+                    <Select
+                      value={vlmReasoningEffort}
+                      onValueChange={setVlmReasoningEffort}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="模型默认" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={UNBOUND_SENTINEL}>模型默认（不传参）</SelectItem>
+                        <SelectItem value="none">关闭思考 (none · 最快最省)</SelectItem>
+                        <SelectItem value="minimal">极低思考 (minimal)</SelectItem>
+                        <SelectItem value="low">低思考 (low · 陪玩推荐)</SelectItem>
+                        <SelectItem value="medium">中等思考 (medium)</SelectItem>
+                        <SelectItem value="high">深度思考 (high)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
 
                 <p className="text-[11px] text-muted-foreground">
-                  {activeVlmPreset.hint}
+                  {activeVlmPreset.hint} 思考模型（如 Qwen3 / Gemini / GLM）推荐设为「关闭思考」或「低思考」以提速省额度；老模型若报错请保持「模型默认」。
                 </p>
               </CardContent>
             </Card>
@@ -675,6 +845,82 @@ export function SettingsPage({
 
           {/* Tab 2: 语音 STT & TTS */}
           <TabsContent value="voice" className="space-y-4">
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="flex items-center gap-1.5">
+                      <Mic className="h-4 w-4 text-primary" />
+                      麦克风与收音
+                    </CardTitle>
+                    <CardDescription className="mt-1">
+                      直接指定物理耳麦可绕过 EasyEffects 等虚拟混音回环，切换后立即热生效。
+                    </CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!state?.agent_connected}
+                    onClick={() => refreshAudioInputDevices()}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    刷新设备
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    麦克风输入设备
+                  </label>
+                  <Select
+                    value={state?.selected_audio_input || UNBOUND_SENTINEL}
+                    disabled={!state?.agent_connected}
+                    onValueChange={(val) =>
+                      setAudioInputDevice(val === UNBOUND_SENTINEL ? null : val)
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="跟随系统默认" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={UNBOUND_SENTINEL}>跟随系统默认</SelectItem>
+                      {(state?.audio_input_devices ?? []).map((dev) => (
+                        <SelectItem key={dev.id} value={dev.id}>
+                          {dev.label}
+                          {dev.is_default ? "（系统默认）" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    {(state?.audio_input_devices?.length ?? 0) > 0
+                      ? `已发现 ${state?.audio_input_devices?.length} 个输入设备；若使用 EasyEffects 出现回音，请直接选择物理耳麦设备。`
+                      : "连接本机 Agent 后自动列出可用麦克风设备。"}
+                  </p>
+                </div>
+
+                <Separator />
+
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-medium text-foreground">
+                      常开麦自动人声检测（VAD）
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      戴耳麦时开启后无需按键、开口即聊且可随时打断 AI 播报；外放建议关闭并使用快捷键说话。
+                    </p>
+                  </div>
+                  <Switch
+                    checked={state?.vad_enabled ?? false}
+                    disabled={!state?.agent_connected}
+                    onCheckedChange={(checked) => setVadEnabled(checked)}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -842,25 +1088,6 @@ export function SettingsPage({
                     </div>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="flex items-center justify-between gap-4 py-4">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                    <Mic className="h-3.5 w-3.5 text-primary" />
-                    常开麦自动人声检测（VAD）
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    戴耳麦时开启后无需按键、开口即聊且可随时打断 AI 播报；外放建议关闭并使用下方快捷键说话。
-                  </p>
-                </div>
-                <Switch
-                  checked={state?.vad_enabled ?? false}
-                  disabled={!state?.agent_connected}
-                  onCheckedChange={(checked) => setVadEnabled(checked)}
-                />
               </CardContent>
             </Card>
           </TabsContent>
@@ -1047,6 +1274,11 @@ export function SettingsPage({
                           {capturingHotkeyTarget === "gamepad" ? "请按手柄..." : "录制"}
                         </Button>
                       </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {state?.vision?.input.available
+                          ? "已识别输入设备，支持录制按键、十字键与 LT/RT 扳机（6 秒内按下）。"
+                          : "未检测到可读手柄设备，插入手柄后 2 秒内自动零权限识别。"}
+                      </p>
                     </div>
                   </div>
                 </CardContent>

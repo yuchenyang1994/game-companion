@@ -46,10 +46,21 @@ export const KEYBOARD_PRESETS: HotkeyBinding[] = [
 
 export const GAMEPAD_PRESETS: HotkeyBinding[] = [
   { label: "PadSelect", linux_code: 0x13a },
+  { label: "PadStart", linux_code: 0x13b },
   { label: "L3", linux_code: 0x13d },
   { label: "R3", linux_code: 0x13e },
   { label: "PadLB", linux_code: 0x136 },
   { label: "PadRB", linux_code: 0x137 },
+  { label: "PadLT", linux_code: 0x138 },
+  { label: "PadRT", linux_code: 0x139 },
+  { label: "DPadUp", linux_code: 0x220 },
+  { label: "DPadDown", linux_code: 0x221 },
+  { label: "DPadLeft", linux_code: 0x222 },
+  { label: "DPadRight", linux_code: 0x223 },
+  { label: "PadA", linux_code: 0x130 },
+  { label: "PadB", linux_code: 0x131 },
+  { label: "PadX", linux_code: 0x133 },
+  { label: "PadY", linux_code: 0x134 },
   { label: "BackPaddle1", linux_code: 0x2c0 },
   { label: "BackPaddle2", linux_code: 0x2c1 },
 ];
@@ -107,6 +118,36 @@ export const VLM_PROVIDER_PRESETS: VlmProviderPreset[] = [
     ],
     requiresApiKey: true,
     hint: "支持 Claude 原生视觉与工具调用，亦可填兼容代理 Base URL。",
+  },
+  {
+    id: "command_code",
+    label: "Command Code",
+    adapter: "openai",
+    protocolLabel: "OpenAI 协议",
+    defaultBaseUrl: "https://api.commandcode.ai/provider/v1",
+    baseUrlPlaceholder: "https://api.commandcode.ai/provider/v1",
+    defaultModel: "gemini-2.5-flash",
+    suggestedModels: [
+      "gemini-2.5-flash",
+      "gpt-4.1-mini",
+      "kimi-k2.5",
+      "glm-5",
+      "minimax-m2.5",
+    ],
+    requiresApiKey: true,
+    hint: "Command Code Provider API（OpenAI 协议，用于 GPT / Gemini / Kimi / GLM / MiniMax 等；Claude 请选下方 Command Code Claude）。",
+  },
+  {
+    id: "command_code_anthropic",
+    label: "Command Code (Claude)",
+    adapter: "anthropic",
+    protocolLabel: "Anthropic 协议",
+    defaultBaseUrl: "https://api.commandcode.ai/provider/v1",
+    baseUrlPlaceholder: "https://api.commandcode.ai/provider/v1",
+    defaultModel: "claude-sonnet-4-5",
+    suggestedModels: ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5"],
+    requiresApiKey: true,
+    hint: "Command Code Provider API 的 Anthropic Messages 路由（/provider/v1/messages），专用于 Claude 系列模型。",
   },
   {
     id: "opencode_go",
@@ -312,6 +353,9 @@ export function inferVlmProviderId(vlm: {
   const model = vlm.model.toLowerCase();
   const adapter = (vlm.adapter ?? "").toLowerCase();
 
+  if (url.includes("commandcode.ai")) {
+    return adapter === "anthropic" ? "command_code_anthropic" : "command_code";
+  }
   if (url.includes("opencode.ai/zen/go")) return "opencode_go";
   if (url.includes("opencode.ai/zen")) return "opencode_zen";
   if (url.includes("kimi.com/coding") || url.includes("kimi.ai/coding")) return "kimi_code";

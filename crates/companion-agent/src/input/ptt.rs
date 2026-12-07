@@ -2,6 +2,86 @@ use std::time::{Duration, Instant};
 
 use companion_protocol::{HotkeyBinding, PttConfig, PttMode};
 
+/// 将 Linux 手柄的 EV_ABS 扳机 (LT/RT) 与十字键 (HAT0X/HAT0Y) 转为虚拟按键按下/松开事件
+#[derive(Debug, Default)]
+pub struct AbsButtonTracker {
+    lt_pressed: bool,
+    rt_pressed: bool,
+    hat_x: i32,
+    hat_y: i32,
+}
+
+impl AbsButtonTracker {
+    pub fn on_abs(&mut self, code: u16, value: i32) -> Vec<(u16, bool)> {
+        let mut events = Vec::new();
+        match code {
+            // ABS_Z -> PadLT (0x138)
+            2 => {
+                if !self.lt_pressed && value >= 120 {
+                    self.lt_pressed = true;
+                    events.push((0x138, true));
+                } else if self.lt_pressed && value <= 50 {
+                    self.lt_pressed = false;
+                    events.push((0x138, false));
+                }
+            }
+            // ABS_RZ -> PadRT (0x139)
+            5 => {
+                if !self.rt_pressed && value >= 120 {
+                    self.rt_pressed = true;
+                    events.push((0x139, true));
+                } else if self.rt_pressed && value <= 50 {
+                    self.rt_pressed = false;
+                    events.push((0x139, false));
+                }
+            }
+            // ABS_HAT0X -> DPadLeft (0x222) / DPadRight (0x223)
+            16 => {
+                let dir = value.signum();
+                if dir != self.hat_x {
+                    if self.hat_x < 0 {
+                        events.push((0x222, false));
+                    } else if self.hat_x > 0 {
+                        events.push((0x223, false));
+                    }
+                    if dir < 0 {
+                        events.push((0x222, true));
+                    } else if dir > 0 {
+                        events.push((0x223, true));
+                    }
+                    self.hat_x = dir;
+                }
+            }
+            // ABS_HAT0Y -> DPadUp (0x220) / DPadDown (0x221)
+            17 => {
+                let dir = value.signum();
+                if dir != self.hat_y {
+                    if self.hat_y < 0 {
+                        events.push((0x220, false));
+                    } else if self.hat_y > 0 {
+                        events.push((0x221, false));
+                    }
+                    if dir < 0 {
+                        events.push((0x220, true));
+                    } else if dir > 0 {
+                        events.push((0x221, true));
+                    }
+                    self.hat_y = dir;
+                }
+            }
+            _ => {}
+        }
+        events
+    }
+}
+
+pub fn is_gamepad_code(code: u16) -> bool {
+    matches!(
+        code,
+        0x120..=0x13f | 0x220..=0x223 | 0x2c0..=0x2c9
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PttAction {
     StateChanged { active: bool, trigger_label: String },
@@ -94,6 +174,13 @@ impl PttController {
             } else if pressed {
                 // 忽略鼠标左/右键，防止点击界面按钮时误录成 MouseL / MouseR
                 if code == 0x110 || code == 0x111 {
+                    return None;
+                }
+                // 录制目标隔离：录手柄时忽略键盘/鼠标杂讯，录键鼠时忽略手柄键
+                if target == "gamepad" && !is_gamepad_code(code) {
+                    return None;
+                }
+                if target == "keyboard" && is_gamepad_code(code) {
                     return None;
                 }
                 self.capture_target = None;
@@ -211,10 +298,15 @@ pub fn linux_code_display_name(code: u16) -> String {
         0x13c => "PadGuide".into(),
         0x13d => "L3".into(),
         0x13e => "R3".into(),
+        0x220 => "DPadUp".into(),
+        0x221 => "DPadDown".into(),
+        0x222 => "DPadLeft".into(),
+        0x223 => "DPadRight".into(),
         0x2c0 => "BackPaddle1".into(),
         0x2c1 => "BackPaddle2".into(),
         0x2c2 => "BackPaddle3".into(),
         0x2c3 => "BackPaddle4".into(),
+        0x120..=0x12f => format!("JoyBtn{}", code - 0x120 + 1),
         other => format!("Key({other})"),
     }
 }
@@ -285,5 +377,37 @@ mod tests {
         );
         // 录完立刻退出录制态
         assert_eq!(ptt.on_linux_key_event(0x13d, true, t0 + Duration::from_secs(2)), None);
+    }
+
+    #[test]
+    fn abs_button_tracker_handles_xbox_triggers_and_dpad() {
+        let mut tracker = AbsButtonTracker::default();
+        assert_eq!(tracker.on_abs(2, 200), vec![(0x138, true)]);
+        assert_eq!(tracker.on_abs(2, 255), vec![]);
+        assert_eq!(tracker.on_abs(2, 10), vec![(0x138, false)]);
+
+        assert_eq!(tracker.on_abs(17, -1), vec![(0x220, true)]);
+        assert_eq!(tracker.on_abs(17, 0), vec![(0x220, false)]);
+        assert_eq!(tracker.on_abs(16, 1), vec![(0x223, true)]);
+        assert_eq!(tracker.on_abs(16, -1), vec![(0x223, false), (0x222, true)]);
+    }
+
+    #[test]
+    fn gamepad_capture_ignores_keyboard_and_accepts_dpad() {
+        let t0 = Instant::now();
+        let mut ptt = PttController::new(PttConfig::default());
+        ptt.start_capture("gamepad".into(), t0);
+
+        assert_eq!(ptt.on_linux_key_event(100, true, t0), None);
+        assert_eq!(
+            ptt.on_linux_key_event(0x220, true, t0),
+            Some(PttAction::Captured {
+                target: "gamepad".into(),
+                binding: HotkeyBinding {
+                    label: "DPadUp".into(),
+                    linux_code: Some(0x220),
+                }
+            })
+        );
     }
 }

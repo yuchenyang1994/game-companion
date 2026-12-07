@@ -256,6 +256,8 @@ pub struct VlmConfig {
     pub api_key_env: Option<String>,
     /// 持久化在本地 SQLite (0600) 中的 API Key（非空时优先生效）
     pub api_key: Option<String>,
+    /// 可选思考深度（"none" | "minimal" | "low" | "medium" | "high" | None=模型默认）
+    pub reasoning_effort: Option<String>,
     /// 可选独立摘要压缩模型
     pub compaction_model: Option<String>,
     /// 保留最近 N 轮真实图片，旧轮图片自动剥离为文字占位
@@ -275,6 +277,7 @@ impl Default for VlmConfig {
             base_url: None,
             api_key_env: Some("COMPANION_VLM_API_KEY".to_string()),
             api_key: None,
+            reasoning_effort: None,
             compaction_model: None,
             keep_recent_image_turns: 1,
             max_messages_before_compact: 16,
@@ -399,6 +402,7 @@ pub struct RedactedVlmConfig {
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
     pub api_key_status: SecretStatus,
+    pub reasoning_effort: Option<String>,
     pub compaction_model: Option<String>,
     pub keep_recent_image_turns: usize,
     pub max_messages_before_compact: usize,
@@ -455,6 +459,7 @@ impl AppConfig {
                         self.providers.vlm.api_key.as_deref(),
                         self.providers.vlm.api_key_env.as_deref(),
                     ),
+                    reasoning_effort: self.providers.vlm.reasoning_effort.clone(),
                     compaction_model: self.providers.vlm.compaction_model.clone(),
                     keep_recent_image_turns: self.providers.vlm.keep_recent_image_turns,
                     max_messages_before_compact: self.providers.vlm.max_messages_before_compact,

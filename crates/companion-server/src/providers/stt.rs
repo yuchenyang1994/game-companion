@@ -193,8 +193,13 @@ impl SttProvider for CloudOpenAiSttProvider {
     }
 }
 
-/// 剥离 SenseVoice 输出中的 <|HAPPY|> / <|ANGRY|> / <|Sigh|> 等标签并提取情绪
+/// 剥离 SenseVoice 输出中的 <|HAPPY|> / <|ANGRY|> / <|Sigh|> 等标签并提取情绪；
+/// 若包含 <|NOSPEECH|> 或仅剩纯标点（如 "!" / "."），则过滤为空串防幻觉。
 pub fn parse_sensevoice_tags(raw: &str) -> (String, Option<String>) {
+    if raw.contains("<|NOSPEECH|>") {
+        return (String::new(), None);
+    }
+
     let mut emotion = None;
     for tag in ["HAPPY", "ANGRY", "SAD", "FEARFUL", "SURPRISED", "Sigh", "Laughter"] {
         let needle = format!("<|{tag}|>");
@@ -225,7 +230,13 @@ pub fn parse_sensevoice_tags(raw: &str) -> (String, Option<String>) {
         i += 1;
     }
 
-    (clean.trim().to_string(), emotion)
+    let trimmed = clean.trim();
+    let has_content = trimmed.chars().any(|c| c.is_alphanumeric());
+    if !has_content {
+        return (String::new(), None);
+    }
+
+    (trimmed.to_string(), emotion)
 }
 
 fn resolve_secret(stored: Option<&str>, env_name: Option<&str>) -> Option<String> {
@@ -325,6 +336,13 @@ mod local_sherpa {
             guard.decode(&stream);
             let raw_text = stream.get_result().map(|r| r.text).unwrap_or_default();
             let (text, emotion) = parse_sensevoice_tags(&raw_text);
+            tracing::info!(
+                samples = pcm16.len(),
+                %raw_text,
+                %text,
+                ?emotion,
+                "SenseVoice STT decoded audio"
+            );
             Ok(SttResult { text, emotion })
         }
     }

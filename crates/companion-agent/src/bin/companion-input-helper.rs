@@ -25,6 +25,7 @@ mod linux_impl {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use companion_agent::input::ptt::AbsButtonTracker;
     use companion_agent::input::window::{
         map_linux_abs_code, map_linux_key_code, map_linux_rel_code,
     };
@@ -169,6 +170,7 @@ mod linux_impl {
     ) {
         let event_size = std::mem::size_of::<RawInputEvent>();
         let mut buf = vec![0u8; event_size * 16];
+        let mut abs_tracker = AbsButtonTracker::default();
 
         while running.load(Ordering::Relaxed) {
             match file.read(&mut buf) {
@@ -213,10 +215,26 @@ mod linux_impl {
                             }
                             EV_ABS => {
                                 if let Some(label) = map_linux_abs_code(ev.code) {
-                                    if label == "DPad" && ev.value == 0 {
-                                        continue;
+                                    if !(label == "DPad" && ev.value == 0) {
+                                        emit_line(stdout_lock, &format!("A {label}"));
                                     }
-                                    emit_line(stdout_lock, &format!("A {label}"));
+                                }
+                                for (vcode, pressed) in abs_tracker.on_abs(ev.code, ev.value) {
+                                    let should_forward_ptt = {
+                                        let now = Instant::now();
+                                        let mut st = filter.lock().unwrap();
+                                        let capturing = st.is_capturing(now);
+                                        if !capturing && st.capture_until.is_some() {
+                                            st.capture_until = None;
+                                        }
+                                        capturing || st.ptt_codes.iter().any(|c| *c == Some(vcode))
+                                    };
+                                    if should_forward_ptt {
+                                        emit_line(
+                                            stdout_lock,
+                                            &format!("K {} {}", vcode, if pressed { 1 } else { 0 }),
+                                        );
+                                    }
                                 }
                             }
                             _ => {}
@@ -226,6 +244,7 @@ mod linux_impl {
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }

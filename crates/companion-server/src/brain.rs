@@ -9,10 +9,10 @@ use companion_llm::{
     ModelEndpoint,
 };
 use companion_protocol::{
-    AppConfig, ChatMessage, Chattiness, CompanionState, CropRegion, DEFAULT_GAME_ID, FsmState,
-    GameProfile, HotkeyBinding, InputWindowSummary, ProvidersConfig, PttConfig, RedactedAppConfig,
-    RedactedProvidersConfig, ServerToAgent, SessionInfo, SummaryEntry, UiCommand, UiEvent,
-    VisionMetrics, VlmConfig,
+    AppConfig, AudioInputDevice, ChatMessage, Chattiness, CompanionState, CropRegion,
+    DEFAULT_GAME_ID, FsmState, GameProfile, HotkeyBinding, InputWindowSummary, ProvidersConfig,
+    PttConfig, RedactedAppConfig, RedactedProvidersConfig, ServerToAgent, SessionInfo,
+    SummaryEntry, UiCommand, UiEvent, VisionMetrics, VlmConfig,
 };
 use companion_store::{AppPaths, SqliteStore};
 use futures_util::StreamExt;
@@ -40,6 +40,8 @@ struct PersistedPrefs {
     muted: bool,
     chattiness: Chattiness,
     active_game_id: String,
+    #[serde(default)]
+    selected_audio_input: Option<String>,
 }
 
 pub struct BrainContext {
@@ -120,6 +122,9 @@ impl BrainContext {
             .as_ref()
             .map(|p| p.chattiness)
             .unwrap_or(config.agent.chattiness);
+        let selected_audio_input = saved_prefs
+            .as_ref()
+            .and_then(|p| p.selected_audio_input.clone());
 
         let active_game = store
             .get_game(&active_game_id)?
@@ -149,6 +154,8 @@ impl BrainContext {
             ptt_active: false,
             vad_enabled: false,
             ptt_config: config.agent.ptt.clone(),
+            audio_input_devices: Vec::new(),
+            selected_audio_input,
         };
 
         let state = Arc::new(RwLock::new(initial_state));
@@ -480,8 +487,24 @@ impl BrainContext {
             .send(UiEvent::HotkeyCaptured { target, binding });
     }
 
+    pub async fn handle_audio_input_devices(
+        &self,
+        devices: Vec<AudioInputDevice>,
+        _reported_selected: Option<String>,
+    ) {
+        let selected = {
+            let mut st = self.state.write().await;
+            st.audio_input_devices = devices.clone();
+            st.selected_audio_input.clone()
+        };
+        let _ = self.ui_tx.send(UiEvent::AudioInputDevicesUpdated {
+            devices,
+            selected_device: selected,
+        });
+    }
+
     pub async fn set_agent_connected(&self, connected: bool) {
-        let (ptt_to_sync, vad_to_sync) = {
+        let (ptt_to_sync, vad_to_sync, audio_input_to_sync) = {
             let mut state = self.state.write().await;
             state.agent_connected = connected;
             state.fsm_state = if connected {
@@ -492,9 +515,10 @@ impl BrainContext {
             let snapshot = state.clone();
             let ptt = state.ptt_config.clone();
             let vad = state.vad_enabled;
+            let audio_input = state.selected_audio_input.clone();
             drop(state);
             let _ = self.ui_tx.send(UiEvent::StateSnapshot { state: snapshot });
-            (ptt, vad)
+            (ptt, vad, audio_input)
         };
         if connected {
             let _ = self
@@ -503,6 +527,11 @@ impl BrainContext {
             let _ = self
                 .agent_tx
                 .send(ServerToAgent::SetVadEnabled { enabled: vad_to_sync });
+            if audio_input_to_sync.is_some() {
+                let _ = self.agent_tx.send(ServerToAgent::SetAudioInputDevice {
+                    device_id: audio_input_to_sync,
+                });
+            }
         }
     }
 
@@ -632,6 +661,27 @@ impl BrainContext {
                 let _ = self
                     .agent_tx
                     .send(ServerToAgent::SetPrivilegedInputEnabled { enabled });
+            }
+            UiCommand::SetAudioInputDevice { device_id } => {
+                let normalized = device_id
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let devices = {
+                    let mut st = self.state.write().await;
+                    st.selected_audio_input = normalized.clone();
+                    st.audio_input_devices.clone()
+                };
+                self.persist_prefs().await;
+                let _ = self.agent_tx.send(ServerToAgent::SetAudioInputDevice {
+                    device_id: normalized.clone(),
+                });
+                let _ = self.ui_tx.send(UiEvent::AudioInputDevicesUpdated {
+                    devices,
+                    selected_device: normalized,
+                });
+            }
+            UiCommand::RefreshAudioInputDevices => {
+                let _ = self.agent_tx.send(ServerToAgent::RefreshAudioInputDevices);
             }
             UiCommand::SwitchGame { game_id } => {
                 if let Err(err) = self.switch_active_game(&game_id, None).await {
@@ -1217,6 +1267,7 @@ impl BrainContext {
                 muted: st.muted,
                 chattiness: st.chattiness,
                 active_game_id: st.active_game.id.clone(),
+                selected_audio_input: st.selected_audio_input.clone(),
             }
         };
         if let Err(err) = self.store.set_setting_json(SETTING_PREFS, &prefs) {
@@ -1296,6 +1347,7 @@ fn build_agent_runtime(vlm: &VlmConfig) -> (AgentConfig, Arc<dyn LlmClient>) {
         base_url: vlm.base_url.clone(),
         api_key_env: vlm.api_key_env.clone(),
         api_key: vlm.api_key.clone(),
+        reasoning_effort: vlm.reasoning_effort.clone(),
     };
 
     let compaction_endpoint = vlm.compaction_model.as_ref().map(|m| ModelEndpoint {
@@ -1304,6 +1356,7 @@ fn build_agent_runtime(vlm: &VlmConfig) -> (AgentConfig, Arc<dyn LlmClient>) {
         base_url: vlm.base_url.clone(),
         api_key_env: vlm.api_key_env.clone(),
         api_key: vlm.api_key.clone(),
+        reasoning_effort: vlm.reasoning_effort.clone(),
     });
 
     let cfg = AgentConfig {

@@ -181,6 +181,11 @@ pub enum AgentToServer {
         target: String,
         binding: HotkeyBinding,
     },
+    /// 上报本机可用麦克风输入设备列表与当前选中项
+    AudioInputDevices {
+        devices: Vec<crate::AudioInputDevice>,
+        selected_device: Option<String>,
+    },
     Heartbeat {
         timestamp: DateTime<Utc>,
     },
@@ -228,6 +233,12 @@ pub enum ServerToAgent {
     SetPrivilegedInputEnabled {
         enabled: bool,
     },
+    /// 切换麦克风输入设备（None 表示跟随系统默认）
+    SetAudioInputDevice {
+        device_id: Option<String>,
+    },
+    /// 重新扫描本机可用麦克风设备
+    RefreshAudioInputDevices,
 }
 
 /// UI (Tauri / Web / Decky) -> Server over WebSocket
@@ -242,6 +253,8 @@ pub enum UiCommand {
     StartHotkeyCapture { target: String },
     BindWaylandShortcut,
     SetPrivilegedInputEnabled { enabled: bool },
+    SetAudioInputDevice { device_id: Option<String> },
+    RefreshAudioInputDevices,
     SwitchGame { game_id: String },
     SendTextMessage { text: String },
     TriggerObservation,
@@ -281,6 +294,10 @@ pub enum UiEvent {
     HotkeyCaptured {
         target: String,
         binding: HotkeyBinding,
+    },
+    AudioInputDevicesUpdated {
+        devices: Vec<crate::AudioInputDevice>,
+        selected_device: Option<String>,
     },
     MessageAdded {
         message: ChatMessage,

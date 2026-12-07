@@ -25,6 +25,12 @@ export interface SummaryEntry {
   created_at: string;
 }
 
+export interface AudioInputDevice {
+  id: string;
+  label: string;
+  is_default: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | string;
@@ -106,6 +112,8 @@ export interface CompanionState {
   ptt_active: boolean;
   vad_enabled: boolean;
   ptt_config: PttConfig;
+  audio_input_devices?: AudioInputDevice[];
+  selected_audio_input?: string | null;
 }
 
 export interface LocalModelInfo {
@@ -157,6 +165,7 @@ export interface RedactedProvidersConfig {
     api_key_env: string | null;
     api_key_status: SecretStatus;
     compaction_model: string | null;
+    reasoning_effort?: string | null;
     keep_recent_image_turns: number;
     max_messages_before_compact: number;
     max_l1_summaries_before_rollup: number;
@@ -197,6 +206,7 @@ export interface ProvidersUpdatePayload {
     api_key_env: string | null;
     api_key?: string | null;
     compaction_model: string | null;
+    reasoning_effort?: string | null;
     keep_recent_image_turns: number;
     max_messages_before_compact: number;
     max_l1_summaries_before_rollup: number;
@@ -234,6 +244,8 @@ export type UiCommand =
   | { type: "start_hotkey_capture"; target: "keyboard" | "gamepad" }
   | { type: "bind_wayland_shortcut" }
   | { type: "set_privileged_input_enabled"; enabled: boolean }
+  | { type: "set_audio_input_device"; device_id: string | null }
+  | { type: "refresh_audio_input_devices" }
   | { type: "switch_game"; game_id: string }
   | { type: "send_text_message"; text: string }
   | { type: "trigger_observation" }
@@ -253,6 +265,11 @@ export type UiEvent =
   | { type: "ptt_state_updated"; active: boolean; trigger_label: string }
   | { type: "ptt_config_updated"; ptt: PttConfig }
   | { type: "hotkey_captured"; target: string; binding: HotkeyBinding }
+  | {
+      type: "audio_input_devices_updated";
+      devices: AudioInputDevice[];
+      selected_device: string | null;
+    }
   | { type: "message_added"; message: ChatMessage }
   | { type: "message_delta"; id: string; delta: string }
   | { type: "tool_call_started"; name: string; arguments: unknown }

@@ -73,6 +73,14 @@ pub struct SessionInfo {
     pub output_tokens: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AudioInputDevice {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: String,
@@ -108,6 +116,10 @@ pub struct CompanionState {
     pub vad_enabled: bool,
     #[serde(default)]
     pub ptt_config: crate::PttConfig,
+    #[serde(default)]
+    pub audio_input_devices: Vec<AudioInputDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_audio_input: Option<String>,
 }
 
 impl Default for CompanionState {
@@ -131,6 +143,8 @@ impl Default for CompanionState {
             ptt_active: false,
             vad_enabled: false,
             ptt_config: crate::PttConfig::default(),
+            audio_input_devices: Vec::new(),
+            selected_audio_input: None,
         }
     }
 }

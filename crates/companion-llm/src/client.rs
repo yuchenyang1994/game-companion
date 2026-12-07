@@ -6,8 +6,9 @@ use futures_util::{Stream, StreamExt};
 use genai::adapter::AdapterKind;
 use genai::chat::{
     Binary, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent,
-    ContentPart as GenAiContentPart, MessageContent, StopReason as GenAiStopReason,
-    Tool as GenAiTool, ToolCall as GenAiToolCall, ToolResponse as GenAiToolResponse,
+    ContentPart as GenAiContentPart, MessageContent, ReasoningEffort,
+    StopReason as GenAiStopReason, Tool as GenAiTool, ToolCall as GenAiToolCall,
+    ToolResponse as GenAiToolResponse,
 };
 use genai::resolver::{AuthData, Endpoint};
 use genai::{Client, ModelIden, ServiceTarget};
@@ -107,6 +108,13 @@ impl LlmClient for GenAiClient {
         let mut options = ChatOptions::default()
             .with_capture_usage(true)
             .with_capture_tool_calls(true);
+        if let Some(effort) = endpoint
+            .reasoning_effort
+            .as_deref()
+            .and_then(parse_reasoning_effort)
+        {
+            options = options.with_reasoning_effort(effort);
+        }
         if let Some(temp) = request_temperature(&endpoint.model) {
             options = options.with_temperature(temp);
         }
@@ -319,6 +327,18 @@ fn convert_message(msg: Message) -> ChatMessage {
         Role::User => ChatMessage::user(content),
         Role::Assistant => ChatMessage::assistant(content),
         Role::Tool => ChatMessage::tool(content),
+    }
+}
+
+fn parse_reasoning_effort(raw: &str) -> Option<ReasoningEffort> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "none" | "zero" | "off" => Some(ReasoningEffort::Zero),
+        "minimal" => Some(ReasoningEffort::Minimal),
+        "low" => Some(ReasoningEffort::Low),
+        "medium" => Some(ReasoningEffort::Medium),
+        "high" => Some(ReasoningEffort::High),
+        "xhigh" | "max" => Some(ReasoningEffort::Max),
+        _ => None,
     }
 }
 

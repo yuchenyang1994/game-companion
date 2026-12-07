@@ -145,4 +145,24 @@ export class CompanionClient {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as LocalModelInfo[];
   }
+
+  async fetchVlmModels(params: {
+    adapter?: string | null;
+    base_url?: string | null;
+    api_key?: string | null;
+  }): Promise<string[]> {
+    const res = await fetch(`${this.baseHttpUrl}/api/vlm/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      models?: string[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data.models ?? [];
+  }
 }

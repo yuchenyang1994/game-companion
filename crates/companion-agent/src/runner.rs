@@ -13,7 +13,8 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use uuid::Uuid;
 
 use crate::audio::{
-    AudioPlayer, MicEvent, VoiceRecorder, decode_pcm16_b64, encode_pcm16_b64, open_audio_player,
+    AudioPlayer, MicEvent, VoiceRecorder, decode_pcm16_b64, encode_pcm16_b64,
+    list_audio_input_devices, open_audio_player,
 };
 use crate::input::{InputMonitor, PttAction, start_input_monitor};
 use crate::vision::{
@@ -118,9 +119,11 @@ pub async fn run_agent(config: AgentConfig) -> Result<()> {
                     let frames_b64 = {
                         let guard = shared_for_mic.lock().unwrap();
                         if guard.capture_enabled {
+                            // 语音提问默认发 960px 清晰图（视觉 token 仅为 1080p 的 1/4，大幅降首字延迟；
+                            // 需读极小文字时由 Agent 按需调用 inspect_screen_region 拉局部高清图）
                             guard
                                 .ring
-                                .encode_latest_region(&CropRegion::Full, 1920, 84)
+                                .encode_latest_region(&CropRegion::Full, 960, 74)
                                 .ok()
                                 .map(|(b64, _, _)| vec![b64])
                                 .unwrap_or_default()
@@ -193,6 +196,15 @@ pub async fn run_agent(config: AgentConfig) -> Result<()> {
                 };
                 if let Ok(payload) = serde_json::to_string(&AgentToServer::VisionStatus {
                     metrics: initial_metrics,
+                }) {
+                    let _ = write.send(Message::Text(payload.into())).await;
+                }
+
+                // 连接建立后同步本机可用麦克风列表
+                let devices = list_audio_input_devices();
+                if let Ok(payload) = serde_json::to_string(&AgentToServer::AudioInputDevices {
+                    devices,
+                    selected_device: voice_recorder.selected_device(),
                 }) {
                     let _ = write.send(Message::Text(payload.into())).await;
                 }
@@ -349,6 +361,26 @@ async fn handle_server_cmd(
             };
             let _ = out_tx.send(AgentToServer::VisionStatus { metrics }).await;
         }
+        ServerToAgent::SetAudioInputDevice { device_id } => {
+            tracing::info!(?device_id, "agent switching microphone input device");
+            voice_recorder.set_input_device(device_id);
+            let devices = list_audio_input_devices();
+            let _ = out_tx
+                .send(AgentToServer::AudioInputDevices {
+                    devices,
+                    selected_device: voice_recorder.selected_device(),
+                })
+                .await;
+        }
+        ServerToAgent::RefreshAudioInputDevices => {
+            let devices = list_audio_input_devices();
+            let _ = out_tx
+                .send(AgentToServer::AudioInputDevices {
+                    devices,
+                    selected_device: voice_recorder.selected_device(),
+                })
+                .await;
+        }
     }
 }
 
@@ -444,7 +476,7 @@ async fn run_vision_loop(
                         || now.duration_since(last_encode_at) >= Duration::from_millis(950);
                     if should_encode {
                         if let Ok((b64, ew, eh)) =
-                            encode_rgb_region_jpeg_b64(&frame, &CropRegion::Full, 1280, 72)
+                            encode_rgb_region_jpeg_b64(&frame, &CropRegion::Full, 960, 70)
                         {
                             last_encode_at = now;
                             let mut guard = shared.lock().unwrap();

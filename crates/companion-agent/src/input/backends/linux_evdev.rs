@@ -12,7 +12,7 @@ use companion_protocol::{InputMetrics, PttConfig};
 use tokio::sync::mpsc;
 
 use crate::input::InputMonitor;
-use crate::input::ptt::{PttAction, PttController};
+use crate::input::ptt::{AbsButtonTracker, PttAction, PttController};
 use crate::input::window::{
     InputWindowTracker, map_linux_abs_code, map_linux_key_code, map_linux_rel_code,
 };
@@ -468,6 +468,7 @@ fn monitor_device_loop(
 ) {
     let event_size = std::mem::size_of::<RawInputEvent>();
     let mut buf = vec![0u8; event_size * 16];
+    let mut abs_tracker = AbsButtonTracker::default();
 
     while running.load(Ordering::Relaxed) {
         match file.read(&mut buf) {
@@ -508,10 +509,16 @@ fn monitor_device_loop(
                         }
                         EV_ABS => {
                             if let Some(label) = map_linux_abs_code(ev.code) {
-                                if label == "DPad" && ev.value == 0 {
-                                    continue;
+                                if !(label == "DPad" && ev.value == 0) {
+                                    record_throttled_axis(&mut guard, now, label, 150);
                                 }
-                                record_throttled_axis(&mut guard, now, label, 150);
+                            }
+                            for (vcode, pressed) in abs_tracker.on_abs(ev.code, ev.value) {
+                                if let Some(action) =
+                                    guard.ptt.on_linux_key_event(vcode, pressed, now)
+                                {
+                                    let _ = guard.action_tx.send(action);
+                                }
                             }
                         }
                         _ => {}
@@ -521,6 +528,7 @@ fn monitor_device_loop(
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(60));
             }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }

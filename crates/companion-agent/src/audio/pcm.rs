@@ -34,6 +34,90 @@ pub fn decode_pcm16_b64(b64: &str) -> Result<Vec<i16>> {
     Ok(out)
 }
 
+/// 连续相位线性插值单声道重采样器（跨回调保持相位连续，消除 44.1kHz -> 16kHz 块边界咔哒噪声）
+pub struct LinearResampler {
+    src_rate: u32,
+    dst_rate: u32,
+    step: f64,
+    next_pos: f64,
+    prev_sample: Option<f32>,
+}
+
+impl LinearResampler {
+    pub fn new(src_rate: u32, dst_rate: u32) -> Self {
+        let step = if src_rate > 0 && dst_rate > 0 {
+            src_rate as f64 / dst_rate as f64
+        } else {
+            1.0
+        };
+        Self {
+            src_rate,
+            dst_rate,
+            step,
+            next_pos: 0.0,
+            prev_sample: None,
+        }
+    }
+
+    pub fn push(&mut self, input: &[f32]) -> Vec<f32> {
+        if input.is_empty() || self.src_rate == 0 || self.dst_rate == 0 {
+            return Vec::new();
+        }
+        if self.src_rate == self.dst_rate {
+            self.prev_sample = input.last().copied();
+            return input.to_vec();
+        }
+
+        let mut out = Vec::with_capacity(((input.len() as f64) / self.step).ceil() as usize + 2);
+        let n = input.len();
+        let last_prev = self.prev_sample.unwrap_or(input[0]);
+
+        while self.next_pos < (n as f64 - 1.0) {
+            let sample = if self.next_pos < 0.0 {
+                let frac = (self.next_pos + 1.0) as f32;
+                last_prev + (input[0] - last_prev) * frac
+            } else {
+                let idx = self.next_pos.floor() as usize;
+                let frac = (self.next_pos - idx as f64) as f32;
+                let a = input[idx];
+                let b = input[(idx + 1).min(n - 1)];
+                a + (b - a) * frac
+            };
+            out.push(sample);
+            self.next_pos += self.step;
+        }
+
+        self.next_pos -= n as f64;
+        self.prev_sample = Some(input[n - 1]);
+        out
+    }
+}
+
+/// 将 16kHz PCM16 编码为标准 WAV（用于本机麦克风排查回放）
+pub fn encode_wav_pcm16(sample_rate: u32, pcm16: &[i16]) -> Vec<u8> {
+    let data_bytes = (pcm16.len() * 2) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let byte_rate = sample_rate * 2;
+    let mut out = Vec::with_capacity(44 + data_bytes as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in pcm16 {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
 /// 轻量线性插值单声道重采样（纯 CPU、零外部依赖，适合语音 16kHz <-> 44.1/48kHz 实时转换）
 pub fn resample_mono_f32(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
     if input.is_empty() || src_rate == 0 || dst_rate == 0 {
@@ -89,5 +173,15 @@ mod tests {
             .collect();
         let down_16k = resample_mono_f32(&sine_48k, 48_000, 16_000);
         assert_eq!(down_16k.len(), 160);
+
+        // 连续分块重采样 44100 -> 16000（模拟 PipeWire 25ms 回调）
+        let mut r = LinearResampler::new(44_100, 16_000);
+        let mut total_out = 0usize;
+        for _ in 0..40 {
+            let chunk = vec![0.25f32; 1102];
+            total_out += r.push(&chunk).len();
+        }
+        // 40 * 1102 = 44080 样本 ≈ 1 秒 -> 约 15992 个 16kHz 样本
+        assert!((total_out as isize - 15_992).abs() <= 4);
     }
 }

@@ -27,12 +27,23 @@ struct UpsertGamePayload {
     notes: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct FetchVlmModelsPayload {
+    #[serde(default)]
+    adapter: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
 pub fn build_router(ctx: Arc<BrainContext>, static_dir: Option<&str>) -> Router {
     let mut router = Router::new()
         .route("/api/health", get(health))
         .route("/api/state", get(get_state))
         .route("/api/config", get(get_config))
         .route("/api/config/providers", put(update_providers))
+        .route("/api/vlm/models", post(fetch_vlm_models))
         .route("/api/models", get(list_models))
         .route("/api/models/{id}/download", post(download_model))
         .route("/api/models/{id}", delete(delete_model))
@@ -94,6 +105,176 @@ async fn update_providers(
         )
             .into_response(),
     }
+}
+
+async fn fetch_vlm_models(
+    State(ctx): State<Arc<BrainContext>>,
+    Json(payload): Json<FetchVlmModelsPayload>,
+) -> impl IntoResponse {
+    let saved_vlm = ctx.config.read().await.providers.vlm.clone();
+    let api_key = payload
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            saved_vlm
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        })
+        .or_else(|| {
+            saved_vlm
+                .api_key_env
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|env_name| std::env::var(env_name).ok())
+                .map(|v| v.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+
+    let adapter = payload
+        .adapter
+        .as_deref()
+        .or(saved_vlm.adapter.as_deref())
+        .unwrap_or("openai")
+        .trim()
+        .to_ascii_lowercase();
+    let base_url = payload
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string());
+
+    match query_remote_vlm_models(&adapter, base_url.as_deref(), api_key.as_deref()).await {
+        Ok(models) => (StatusCode::OK, Json(json!({ "models": models }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn query_remote_vlm_models(
+    adapter: &str,
+    base_url: Option<&str>,
+    api_key: Option<&str>,
+) -> Result<Vec<String>> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let (url, use_gemini_query_key, use_anthropic_headers) = match (adapter, base_url) {
+        ("gemini", None) => (
+            "https://generativelanguage.googleapis.com/v1beta/models".to_string(),
+            true,
+            false,
+        ),
+        ("anthropic", None) => (
+            "https://api.anthropic.com/v1/models".to_string(),
+            false,
+            true,
+        ),
+        ("deepseek", None) => ("https://api.deepseek.com/models".to_string(), false, false),
+        ("ollama", None) => (
+            "http://127.0.0.1:11434/v1/models".to_string(),
+            false,
+            false,
+        ),
+        ("openai" | "openai_compat" | "openrouter" | "", None) => (
+            "https://api.openai.com/v1/models".to_string(),
+            false,
+            false,
+        ),
+        (_, Some(custom)) => {
+            let trimmed = custom.trim_end_matches('/');
+            let endpoint = if trimmed.ends_with("/models") {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}/models")
+            };
+            (endpoint, false, adapter == "anthropic")
+        }
+        (_, None) => (
+            "https://api.openai.com/v1/models".to_string(),
+            false,
+            false,
+        ),
+    };
+
+    let req_url = if use_gemini_query_key {
+        let key = api_key.ok_or_else(|| anyhow::anyhow!("请先填写 Gemini API Key 再拉取模型列表"))?;
+        reqwest::Url::parse_with_params(&url, &[("key", key)])?
+    } else {
+        reqwest::Url::parse(&url)?
+    };
+
+    let mut req = client.get(req_url);
+    if !use_gemini_query_key {
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key);
+            if use_anthropic_headers {
+                req = req
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01");
+            }
+        } else if adapter != "ollama" {
+            anyhow::bail!("请先填写 API Key 再拉取该供应商的模型列表");
+        }
+    }
+
+    let resp = req.send().await?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let snippet: String = body.chars().take(180).collect();
+        anyhow::bail!("拉取模型失败 (HTTP {status}): {snippet}");
+    }
+
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| anyhow::anyhow!("解析模型列表响应失败: {e}"))?;
+    let mut ids = Vec::new();
+
+    if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(id) = item
+                .get("id")
+                .or_else(|| item.get("name"))
+                .and_then(|v| v.as_str())
+            {
+                ids.push(id.to_string());
+            }
+        }
+    } else if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(raw) = item
+                .get("id")
+                .or_else(|| item.get("name"))
+                .and_then(|v| v.as_str())
+            {
+                ids.push(raw.strip_prefix("models/").unwrap_or(raw).to_string());
+            }
+        }
+    } else if let Some(arr) = val.as_array() {
+        for item in arr {
+            if let Some(id) = item
+                .as_str()
+                .or_else(|| item.get("id").and_then(|v| v.as_str()))
+            {
+                ids.push(id.to_string());
+            }
+        }
+    }
+
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 
 async fn list_models(State(ctx): State<Arc<BrainContext>>) -> impl IntoResponse {
@@ -375,6 +556,13 @@ async fn handle_agent_socket(socket: WebSocket, ctx: Arc<BrainContext>) {
                 Ok(AgentToServer::HotkeyCaptured { target, binding }) => {
                     tracing::info!(%target, label = %binding.label, "captured custom hotkey");
                     ctx.handle_hotkey_captured(target, binding).await;
+                }
+                Ok(AgentToServer::AudioInputDevices {
+                    devices,
+                    selected_device,
+                }) => {
+                    tracing::info!(count = devices.len(), ?selected_device, "received agent audio input devices");
+                    ctx.handle_audio_input_devices(devices, selected_device).await;
                 }
                 Ok(AgentToServer::Heartbeat { .. }) => {}
                 Err(err) => {

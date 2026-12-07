@@ -18,6 +18,9 @@ pub struct ModelEndpoint {
     /// 可选直接明文传入的 API Key（仅建议运行期内存配置，不建议提交仓库）
     #[serde(skip_serializing)]
     pub api_key: Option<String>,
+    /// 可选思考深度（"none" | "minimal" | "low" | "medium" | "high"）
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 impl Default for ModelEndpoint {
@@ -28,6 +31,7 @@ impl Default for ModelEndpoint {
             base_url: None,
             api_key_env: Some("COMPANION_VLM_API_KEY".to_string()),
             api_key: None,
+            reasoning_effort: None,
         }
     }
 }

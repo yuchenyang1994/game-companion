@@ -38,6 +38,8 @@ interface CompanionStore {
   startHotkeyCapture: (target: "keyboard" | "gamepad") => void;
   bindWaylandShortcut: () => void;
   setPrivilegedInputEnabled: (enabled: boolean) => void;
+  setAudioInputDevice: (deviceId: string | null) => void;
+  refreshAudioInputDevices: () => void;
   switchGame: (gameId: string) => void;
   createGame: (id: string, notes?: string) => Promise<void>;
   deleteGame: (id: string) => Promise<void>;
@@ -45,6 +47,11 @@ interface CompanionStore {
   fetchModels: () => Promise<void>;
   downloadModel: (id: string) => Promise<void>;
   deleteModel: (id: string) => Promise<void>;
+  fetchVlmModels: (params: {
+    adapter?: string | null;
+    base_url?: string | null;
+    api_key?: string | null;
+  }) => Promise<string[]>;
 }
 
 const DEFAULT_ORIGIN = "http://127.0.0.1:38420";
@@ -112,6 +119,16 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
                 : { capturingHotkeyTarget: null };
             case "hotkey_captured":
               return { capturingHotkeyTarget: null };
+            case "audio_input_devices_updated":
+              return prev.state
+                ? {
+                    state: {
+                      ...prev.state,
+                      audio_input_devices: event.devices,
+                      selected_audio_input: event.selected_device,
+                    },
+                  }
+                : prev;
             case "message_added":
               return prev.state
                 ? {
@@ -228,6 +245,14 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
     get().client?.send({ type: "set_privileged_input_enabled", enabled });
   },
 
+  setAudioInputDevice: (deviceId) => {
+    get().client?.send({ type: "set_audio_input_device", device_id: deviceId });
+  },
+
+  refreshAudioInputDevices: () => {
+    get().client?.send({ type: "refresh_audio_input_devices" });
+  },
+
   switchGame: (gameId) => {
     get().client?.send({ type: "switch_game", game_id: gameId });
   },
@@ -283,5 +308,11 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
     if (!client) return;
     const models = await client.deleteModel(id);
     set({ models });
+  },
+
+  fetchVlmModels: async (params) => {
+    const client = get().client;
+    if (!client) throw new Error("尚未连接服务端");
+    return await client.fetchVlmModels(params);
   },
 }));
