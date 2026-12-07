@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Mic, MicOff } from "lucide-react";
 import {
   FsmState,
   LocalPaceState,
@@ -39,7 +40,7 @@ const PACE_BADGE: Partial<Record<LocalPaceState, string>> = {
 };
 
 export function OverlayView() {
-  const { serverOrigin, connected, state, activity, connect } =
+  const { serverOrigin, connected, state, activity, connect, setVadEnabled } =
     useCompanionStore();
 
   useEffect(() => {
@@ -67,6 +68,7 @@ export function OverlayView() {
 
   const isQuietIdle =
     fsm === "observing" && !activity && !state?.ptt_active && !latestAssistant;
+  const vadEnabled = state?.vad_enabled ?? false;
 
   return (
     <div className="w-screen h-screen p-2 flex flex-col justify-start bg-transparent">
@@ -75,14 +77,11 @@ export function OverlayView() {
           isQuietIdle ? "opacity-75 hover:opacity-100" : "opacity-95"
         }`}
       >
-        {/* 顶部可拖拽 FSM 状态胶囊 */}
-        <div
-          data-tauri-drag-region
-          className="flex items-center justify-between gap-2 cursor-move"
-        >
+        {/* 顶部状态栏（左侧可拖拽，右侧快捷按钮不冲突） */}
+        <div className="flex items-center justify-between gap-2">
           <div
             data-tauri-drag-region
-            className="flex items-center gap-2 min-w-0 text-xs"
+            className="flex flex-1 items-center gap-2 min-w-0 text-xs cursor-move"
           >
             <span className="relative flex h-2.5 w-2.5 shrink-0">
               <span
@@ -109,30 +108,51 @@ export function OverlayView() {
             </span>
           </div>
 
-          {isTauriDesktop() && (
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-              <button
-                type="button"
-                title="开启点击穿透（回到主窗口可随时解锁）"
-                onClick={() =>
-                  invokeTauri("set_overlay_click_through", { ignore: true })
-                }
-                className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/90 hover:bg-indigo-600 text-zinc-200 border border-zinc-700"
-              >
-                锁穿透
-              </button>
-              <button
-                type="button"
-                title="隐藏浮窗"
-                onClick={() =>
-                  invokeTauri("set_overlay_visible", { visible: false })
-                }
-                className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/90 hover:bg-rose-600 text-zinc-200 border border-zinc-700"
-              >
-                ×
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={!state?.agent_connected}
+              title={vadEnabled ? "关闭常开麦 VAD" : "开启常开麦 VAD"}
+              onClick={() => setVadEnabled(!vadEnabled)}
+              className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border transition-colors cursor-pointer disabled:opacity-40 ${
+                vadEnabled
+                  ? "bg-emerald-500/25 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35"
+                  : "bg-zinc-800/85 border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/90"
+              }`}
+            >
+              {vadEnabled ? (
+                <Mic className="h-2.5 w-2.5" />
+              ) : (
+                <MicOff className="h-2.5 w-2.5" />
+              )}
+              <span>{vadEnabled ? "VAD 开" : "VAD 关"}</span>
+            </button>
+
+            {isTauriDesktop() && (
+              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                <button
+                  type="button"
+                  title="开启点击穿透（回到主窗口可随时解锁）"
+                  onClick={() =>
+                    invokeTauri("set_overlay_click_through", { ignore: true })
+                  }
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/90 hover:bg-indigo-600 text-zinc-200 border border-zinc-700 cursor-pointer"
+                >
+                  锁穿透
+                </button>
+                <button
+                  type="button"
+                  title="隐藏浮窗"
+                  onClick={() =>
+                    invokeTauri("set_overlay_visible", { visible: false })
+                  }
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/90 hover:bg-rose-600 text-zinc-200 border border-zinc-700 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 工具调用 / 自动压缩提示条 */}

@@ -103,6 +103,7 @@ pub struct CloudOpenAiTtsProvider {
     endpoint: String,
     model: String,
     voice: String,
+    speed: f32,
     api_key: Option<String>,
 }
 
@@ -141,12 +142,18 @@ impl CloudOpenAiTtsProvider {
             .to_string();
 
         let api_key = resolve_secret(cfg.api_key.as_deref(), cfg.api_key_env.as_deref());
+        let speed = if cfg.speed.is_finite() && cfg.speed > 0.0 {
+            cfg.speed.clamp(0.6, 2.0)
+        } else {
+            1.25
+        };
 
         Ok(Self {
             client: reqwest::Client::new(),
             endpoint,
             model,
             voice,
+            speed,
             api_key,
         })
     }
@@ -171,6 +178,7 @@ impl TtsProvider for CloudOpenAiTtsProvider {
             "model": self.model,
             "voice": self.voice,
             "input": trimmed,
+            "speed": self.speed,
             "response_format": "wav"
         }));
         if let Some(key) = &self.api_key {
@@ -224,6 +232,7 @@ mod local_sherpa {
     pub struct LocalSherpaTtsProvider {
         tts: Mutex<OfflineTts>,
         speaker_id: i32,
+        speed: f32,
     }
 
     // SAFETY: access to OfflineTts is serialized behind Mutex
@@ -304,10 +313,16 @@ mod local_sherpa {
                 .as_deref()
                 .and_then(|s| s.parse::<i32>().ok())
                 .unwrap_or(0);
+            let speed = if cfg.speed.is_finite() && cfg.speed > 0.0 {
+                cfg.speed.clamp(0.6, 2.0)
+            } else {
+                1.25
+            };
 
             Ok(Self {
                 tts: Mutex::new(tts),
                 speaker_id,
+                speed,
             })
         }
     }
@@ -329,7 +344,7 @@ mod local_sherpa {
             }
             let gen_cfg = GenerationConfig {
                 sid: self.speaker_id,
-                speed: 1.05,
+                speed: self.speed,
                 ..GenerationConfig::default()
             };
             let guard = self.tts.lock().unwrap();

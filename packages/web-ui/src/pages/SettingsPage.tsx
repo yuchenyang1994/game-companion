@@ -298,6 +298,7 @@ export function SettingsPage({
   const [ttsCloudModel, setTtsCloudModel] = useState("");
   const [ttsEndpoint, setTtsEndpoint] = useState("");
   const [ttsVoice, setTtsVoice] = useState("");
+  const [ttsSpeed, setTtsSpeed] = useState(1.25);
   const [ttsApiKey, setTtsApiKey] = useState("");
 
   const [originInput, setOriginInput] = useState(serverOrigin);
@@ -322,6 +323,7 @@ export function SettingsPage({
     setTtsCloudModel(config.providers.tts.cloud_model ?? "");
     setTtsEndpoint(config.providers.tts.endpoint ?? "");
     setTtsVoice(config.providers.tts.voice ?? "");
+    setTtsSpeed(config.providers.tts.speed ?? 1.25);
   }, [config]);
 
   useEffect(() => {
@@ -362,6 +364,7 @@ export function SettingsPage({
           model_dir: null,
           cloud_model: ttsCloudModel.trim() ? ttsCloudModel.trim() : null,
           voice: ttsVoice.trim() ? ttsVoice.trim() : null,
+          speed: ttsSpeed,
           endpoint: ttsEndpoint.trim() ? ttsEndpoint.trim() : null,
           api_key_env: p.tts.api_key_env,
           api_key: clearStoredKeys ? "" : ttsApiKey.trim() ? ttsApiKey.trim() : undefined,
@@ -1070,6 +1073,32 @@ export function SettingsPage({
                         {connected ? "正在加载本地模型状态..." : "连接服务端后即可管理并一键下载本地模型。"}
                       </p>
                     )}
+                    <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border/70 bg-background/40 px-3.5 py-2.5">
+                      <div>
+                        <div className="text-xs font-medium text-foreground">
+                          播报语速
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          默认 1.25x 更接近朋友日常聊天节奏，点击「保存并热生效」立即生效。
+                        </p>
+                      </div>
+                      <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
+                        {[1.0, 1.15, 1.25, 1.35, 1.5].map((sp) => (
+                          <button
+                            key={sp}
+                            type="button"
+                            onClick={() => setTtsSpeed(sp)}
+                            className={`rounded-md px-2 py-1 font-mono text-[11px] font-medium cursor-pointer transition-colors ${
+                              Math.abs(ttsSpeed - sp) < 0.01
+                                ? "bg-primary/20 text-indigo-200"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {sp}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-background/40 px-3.5 py-2.5">
                       <div>
                         <div className="text-xs font-medium text-foreground">

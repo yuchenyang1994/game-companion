@@ -25,7 +25,7 @@ use crate::models::ModelManager;
 use crate::proactive::{ProactiveGateState, parse_proactive_decision};
 use crate::providers::audio_codec::{decode_pcm16_b64, encode_pcm16_b64};
 use crate::providers::search::{SearchProvider, build_search_provider};
-use crate::providers::sentence::SentenceSplitter;
+use crate::providers::sentence::{SentenceSplitter, strip_emojis};
 use crate::providers::stt::{SttProvider, build_stt_provider};
 use crate::providers::tts::{TtsProvider, build_tts_provider};
 use crate::tools::{FrameRequester, HighResFrameResult, SwitchGameRequest, build_default_registry};
@@ -831,7 +831,7 @@ impl BrainContext {
              1. 仅输出一个 JSON 对象，不要输出任何额外解释：\n\
              {{\"scene\":\"combat|cutscene|menu|exploration|death|victory|puzzle|idle\",\"should_speak\":false,\"event_note\":\"15字以内客观状态\",\"utterance\":null}}\n\
              2. 若画面正在激战(combat)、播放剧情/对话台词(cutscene)、或只是普通跑图/整理背包，必须设 should_speak=false。\n\
-             3. 仅当出现明显值得朋友自然搭话的节点（刚暴毙、过关、新大场景、连续卡关纠结），才设 should_speak=true，且 utterance 控制在 1-2 句口语共情吐槽。\n\
+             3. 仅当出现明显值得朋友自然搭话的节点（刚暴毙、过关、新大场景、连续卡关纠结），才设 should_speak=true，且 utterance 控制在 1-2 句纯口语共情吐槽（善用“哎哟、哈哈、嘶、稳了”等自然语气词，严禁任何 Emoji / 颜文字 / Markdown / 括号旁白）。\n\
              4. 严禁主动剧透剧情或长篇背攻略教玩家怎么玩；如怀疑卡关，最多轻问一句“要不要帮你瞄一眼攻略？”。\n\
              当前游戏：{} (id={}) | 话痨档位：{:?}",
             game.effective_name(),
@@ -903,7 +903,11 @@ impl BrainContext {
 
         let decision = parse_proactive_decision(&raw);
         if decision.should_speak {
-            if let Some(utterance) = decision.utterance {
+            if let Some(raw_utterance) = decision.utterance {
+                let utterance = strip_emojis(&raw_utterance).trim().to_string();
+                if utterance.is_empty() {
+                    return;
+                }
                 self.proactive_gate.lock().await.record_proactive_spoke(now);
                 let turn_id = {
                     let mut st = self.state.write().await;
@@ -1045,6 +1049,10 @@ impl BrainContext {
             while let Some(evt) = evt_rx.recv().await {
                 match evt {
                     AgentEvent::TextDelta { delta, .. } => {
+                        let clean_delta = strip_emojis(&delta);
+                        if clean_delta.is_empty() {
+                            continue;
+                        }
                         if !started_msg {
                             started_msg = true;
                             let _ = ui_tx.send(UiEvent::FsmChanged {
@@ -1068,10 +1076,10 @@ impl BrainContext {
                             }
                             let _ = ui_tx.send(UiEvent::MessageAdded { message: msg });
                         }
-                        for sentence in splitter.push_delta(&delta) {
+                        for sentence in splitter.push_delta(&clean_delta) {
                             let _ = tts_tx.try_send(sentence);
                         }
-                        full_text.push_str(&delta);
+                        full_text.push_str(&clean_delta);
                         {
                             let mut st = state_ref.write().await;
                             if let Some(last) = st
@@ -1080,12 +1088,12 @@ impl BrainContext {
                                 .rev()
                                 .find(|m| m.id == msg_id_for_stream)
                             {
-                                last.text.push_str(&delta);
+                                last.text.push_str(&clean_delta);
                             }
                         }
                         let _ = ui_tx.send(UiEvent::MessageDelta {
                             id: msg_id_for_stream.clone(),
-                            delta,
+                            delta: clean_delta,
                         });
                     }
                     AgentEvent::TurnCompleted { .. } => {

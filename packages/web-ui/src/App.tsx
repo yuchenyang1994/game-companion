@@ -35,7 +35,8 @@ export function App() {
 
   useEffect(() => {
     connect(serverOrigin);
-    if (isTauriDesktop()) {
+    if (!isTauriDesktop()) return;
+    const syncOverlayStatus = () => {
       invokeTauri<OverlayStatus>("get_overlay_status")
         .then((res) => {
           if (res) {
@@ -44,7 +45,10 @@ export function App() {
           }
         })
         .catch(() => {});
-    }
+    };
+    syncOverlayStatus();
+    window.addEventListener("focus", syncOverlayStatus);
+    return () => window.removeEventListener("focus", syncOverlayStatus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -162,7 +166,15 @@ export function App() {
 
       {/* 主视图内容区 */}
       <main className="min-w-0 flex-1 overflow-hidden">
-        {activeTab === "live" && <LiveCompanionPage onNavigate={handleNavigate} />}
+        {activeTab === "live" && (
+          <LiveCompanionPage
+            onNavigate={handleNavigate}
+            overlayVisible={overlayVisible}
+            overlayClickThrough={overlayClickThrough}
+            onToggleOverlay={handleToggleOverlay}
+            onToggleOverlayClickThrough={handleToggleOverlayClickThrough}
+          />
+        )}
         {activeTab === "games" && <GamesPage />}
         {activeTab === "settings" && (
           <SettingsPage

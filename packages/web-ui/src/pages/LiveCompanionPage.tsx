@@ -7,10 +7,14 @@ import {
   EyeOff,
   Gamepad2,
   Keyboard,
+  Lock,
   Mic,
+  MicOff,
+  PictureInPicture2,
   Send,
   Sparkles,
   Square,
+  Unlock,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -29,12 +33,23 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { CHATTINESS_OPTIONS, FSM_META, PACE_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { isTauriDesktop } from "@/tauriBridge";
 
 interface LiveCompanionPageProps {
   onNavigate: (tab: "live" | "games" | "settings", settingsTab?: string) => void;
+  overlayVisible: boolean;
+  overlayClickThrough: boolean;
+  onToggleOverlay: () => void;
+  onToggleOverlayClickThrough: () => void;
 }
 
-export function LiveCompanionPage({ onNavigate }: LiveCompanionPageProps) {
+export function LiveCompanionPage({
+  onNavigate,
+  overlayVisible,
+  overlayClickThrough,
+  onToggleOverlay,
+  onToggleOverlayClickThrough,
+}: LiveCompanionPageProps) {
   const {
     state,
     config,
@@ -44,6 +59,7 @@ export function LiveCompanionPage({ onNavigate }: LiveCompanionPageProps) {
     setMuted,
     setChattiness,
     setCaptureEnabled,
+    setVadEnabled,
     switchGame,
   } = useCompanionStore();
 
@@ -65,6 +81,7 @@ export function LiveCompanionPage({ onNavigate }: LiveCompanionPageProps) {
 
   const fsm = state ? FSM_META[state.fsm_state] : FSM_META.idle;
   const capturing = state?.vision?.capturing ?? false;
+  const vadEnabled = state?.vad_enabled ?? false;
   const muted = state?.muted ?? false;
   const isMockVlm = !(config?.providers.vlm.api_key_status.has_key ?? false);
   const topKeys = state?.vision?.input.window_summary
@@ -115,7 +132,7 @@ export function LiveCompanionPage({ onNavigate }: LiveCompanionPageProps) {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant={capturing ? "success" : "default"}
@@ -125,6 +142,47 @@ export function LiveCompanionPage({ onNavigate }: LiveCompanionPageProps) {
             {capturing ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
             {capturing ? "看屏中" : "开启看屏"}
           </Button>
+
+          <Button
+            size="sm"
+            variant={vadEnabled ? "success" : "outline"}
+            disabled={!state?.agent_connected}
+            onClick={() => setVadEnabled(!vadEnabled)}
+            title={vadEnabled ? "关闭常开麦 VAD（改为仅按键说话）" : "开启常开麦 VAD（开口即聊）"}
+          >
+            {vadEnabled ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+            {vadEnabled ? "VAD 开" : "VAD 关"}
+          </Button>
+
+          <Button
+            size="sm"
+            variant={overlayVisible ? "success" : "outline"}
+            onClick={() => onToggleOverlay()}
+            title={overlayVisible ? "隐藏透明游戏悬浮窗" : "打开透明游戏悬浮窗 (Overlay)"}
+          >
+            <PictureInPicture2 className="h-3.5 w-3.5" />
+            {overlayVisible ? "悬浮窗已开" : "打开悬浮窗"}
+          </Button>
+
+          {isTauriDesktop() && overlayVisible && (
+            <Button
+              size="sm"
+              variant={overlayClickThrough ? "warning" : "outline"}
+              onClick={() => onToggleOverlayClickThrough()}
+              title={
+                overlayClickThrough
+                  ? "解锁悬浮窗鼠标穿透（解锁后可拖动位置或点击悬浮窗按钮）"
+                  : "开启悬浮窗鼠标穿透（点击直接透传给游戏）"
+              }
+            >
+              {overlayClickThrough ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5" />
+              )}
+              {overlayClickThrough ? "已锁穿透" : "锁穿透"}
+            </Button>
+          )}
 
           <Button
             size="sm"
@@ -273,16 +331,18 @@ export function LiveCompanionPage({ onNavigate }: LiveCompanionPageProps) {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => onNavigate("settings", "controls")}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-zinc-600 hover:text-foreground cursor-pointer"
-                  title="前往设置调整直接说话快捷键与常开麦 VAD"
+                  disabled={!state?.agent_connected}
+                  onClick={() => setVadEnabled(!vadEnabled)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50",
+                    vadEnabled
+                      ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                      : "border-border bg-background text-muted-foreground hover:border-zinc-600 hover:text-foreground"
+                  )}
+                  title={vadEnabled ? "点击关闭常开麦 VAD" : "点击开启常开麦 VAD"}
                 >
-                  <Mic className="h-3 w-3" />
-                  {state?.vad_enabled
-                    ? "常开麦 VAD"
-                    : state?.vision?.input.portal_shortcut_trigger
-                    ? `PTT: ${state.vision.input.portal_shortcut_trigger}`
-                    : state?.ptt_config.keyboard_key?.label ?? "快捷键"}
+                  {vadEnabled ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
+                  {vadEnabled ? "常开麦 VAD 开" : "常开麦 VAD 关"}
                 </button>
 
                 <Button

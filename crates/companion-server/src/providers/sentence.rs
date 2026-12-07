@@ -41,10 +41,35 @@ impl SentenceSplitter {
     }
 }
 
+pub fn is_emoji_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x200D             // Zero Width Joiner
+        | 0x20E3           // Combining Enclosing Keycap
+        | 0xFE0E..=0xFE0F  // Variation Selectors
+        | 0x231A..=0x231B
+        | 0x23E9..=0x23FA
+        | 0x25AA..=0x25FE
+        | 0x2600..=0x27BF  // Misc Symbols & Dingbats
+        | 0x2934..=0x2935
+        | 0x2B05..=0x2B55
+        | 0x3030
+        | 0x303D
+        | 0x3297
+        | 0x3299
+        | 0x1F000..=0x1FAFF // Mahjong / Pictographs / Emoticons / Supplemental Symbols
+    )
+}
+
+pub fn strip_emojis(raw: &str) -> String {
+    raw.chars().filter(|&ch| !is_emoji_char(ch)).collect()
+}
+
 pub fn sanitize_for_tts(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
-        if matches!(ch, '*' | '`' | '#' | '>' | '_') {
+        if matches!(ch, '*' | '`' | '#' | '>' | '_') || is_emoji_char(ch) {
             continue;
         }
         out.push(ch);
@@ -60,9 +85,10 @@ mod tests {
     fn sentence_splitter_flushes_on_punctuation_and_strips_markdown() {
         let mut sp = SentenceSplitter::new();
         assert!(sp.push_delta("卧槽").is_empty());
-        let s1 = sp.push_delta("，这波**翻滚**帅呆了！下面继续");
+        let s1 = sp.push_delta("，这波**翻滚**帅呆了！😂🔥下面继续");
         assert_eq!(s1, vec!["卧槽，这波翻滚帅呆了！"]);
         let tail = sp.finish();
         assert_eq!(tail.as_deref(), Some("下面继续"));
+        assert_eq!(strip_emojis("哎哟，这波稳了！🎮✨"), "哎哟，这波稳了！");
     }
 }

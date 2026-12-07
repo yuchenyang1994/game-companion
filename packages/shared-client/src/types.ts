@@ -152,6 +152,7 @@ export interface RedactedProvidersConfig {
     model_dir: string | null;
     cloud_model: string | null;
     voice: string | null;
+    speed?: number;
     endpoint: string | null;
     api_key_env: string | null;
     api_key_status: SecretStatus;
@@ -193,6 +194,7 @@ export interface ProvidersUpdatePayload {
     model_dir: string | null;
     cloud_model: string | null;
     voice: string | null;
+    speed?: number;
     endpoint: string | null;
     api_key_env: string | null;
     api_key?: string | null;
